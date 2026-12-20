@@ -47,6 +47,33 @@ def test_native_fallback_disables_mkldnn_on_macos(
     assert calls == ([] if enabled is None else [enabled])
 
 
+@pytest.mark.parametrize("kind", [nn.LSTM, nn.GRU, nn.RNN])
+def test_native_rnn_forward_is_wrapped_on_macos(
+    monkeypatch: pytest.MonkeyPatch, kind: type[Any]
+) -> None:
+    calls: list[bool] = []
+
+    @contextmanager
+    def flags(*, enabled: bool) -> Iterator[None]:
+        calls.append(enabled)
+        yield
+
+    monkeypatch.setattr(sys, "platform", "darwin")
+    monkeypatch.setattr(torch.backends.mkldnn, "flags", flags)
+    monkeypatch.setattr(_gated, "_native_rnn_forwards_installed", False)
+
+    def original(self: Any, *args: Any, **kwargs: Any) -> torch.Tensor:
+        del self, args, kwargs
+        return torch.zeros(1)
+
+    monkeypatch.setattr(kind, "forward", original)
+    _gated.install_native_rnn_fallback()
+    assert kind.forward is not original
+
+    kind(1, 1)(torch.randn(1, 1, 1))
+    assert calls == [False]
+
+
 class _Calls:
     """Counts kernel calls, so that no test passes by comparing PyTorch with itself."""
 

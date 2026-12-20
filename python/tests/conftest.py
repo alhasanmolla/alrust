@@ -7,14 +7,7 @@ from collections.abc import Iterator
 
 import pytest
 
-from alrust import _device, _gated
-
-
-@pytest.fixture(scope="session", autouse=True)
-def macos_native_rnn_fallback() -> Iterator[None]:
-    """Keep PyTorch reference RNNs usable on macOS."""
-    with _gated.native_rnn_fallback():
-        yield
+from alrust import _device
 
 
 @pytest.fixture(autouse=True)

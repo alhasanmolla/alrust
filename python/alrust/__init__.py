@@ -11,6 +11,7 @@ from . import (
 )
 from ._alrust_rs import get_num_threads, set_num_threads, version
 from ._device import DevicePolicy, get_device_policy, set_device_policy
+from ._gated import install_native_rnn_fallback
 from ._threads import set_torch_spin_ms, torch_spin, torch_spin_ms
 from .graph import Subgraph, sample_neighbors, sample_subgraph
 from .gru import AlRustGRU
@@ -29,6 +30,8 @@ from .nn import (
 )
 
 __version__ = version()
+
+install_native_rnn_fallback()
 
 __all__ = [
     "AlRustGELU",

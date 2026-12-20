@@ -6,6 +6,7 @@ from __future__ import annotations
 import sys
 from collections.abc import Callable, Iterator
 from contextlib import contextmanager
+from functools import wraps
 from typing import Any
 
 import torch
@@ -30,6 +31,33 @@ def native_rnn_fallback() -> Iterator[None]:
         return
     with torch.backends.mkldnn.flags(enabled=False):
         yield
+
+
+_native_rnn_forwards_installed = False
+
+
+def install_native_rnn_fallback() -> None:
+    """Wrap PyTorch RNN forwards too, since alrust may compare against native modules."""
+    global _native_rnn_forwards_installed
+    if sys.platform != "darwin" or _native_rnn_forwards_installed:
+        return
+
+    for kind in (nn.LSTM, nn.GRU, nn.RNN):
+        if getattr(kind.forward, "__alrust_native_rnn_fallback__", False):
+            continue
+        original = kind.forward
+
+        @wraps(original)
+        def fallback_forward(
+            self: Any, *args: Any, _original: Callable[..., Any] = original, **kwargs: Any
+        ) -> Any:
+            with native_rnn_fallback():
+                return _original(self, *args, **kwargs)
+
+        fallback_forward.__dict__["__alrust_native_rnn_fallback__"] = True
+        kind.forward = fallback_forward
+
+    _native_rnn_forwards_installed = True
 
 
 def check_supported(module: nn.RNNBase) -> None:
