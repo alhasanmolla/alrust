@@ -7,7 +7,7 @@ All notable changes to `alrust` are documented in this file.
 First release. Notes under "Fixed" and "Performance" describe changes since the first internal builds.
 
 ### Added
-- Added user-provided project logo and branding assets.
+- Project logo in `assets/`.
 - `alrust.nn.LSTM`, `GRU`, `RNN`, `GELU`, `SiLU` and `Mish`: the same classes as `alrust.AlRustLSTM` and so on, under
   PyTorch's names. `load_from_torch` copies the weights of a PyTorch module into an existing one.
 - `AlRustRNN.forward_jagged`: variable-length sequences without padding or `PackedSequence`.

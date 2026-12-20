@@ -1,5 +1,8 @@
 <p align="center">
-  <img src="https://raw.githubusercontent.com/alhasanmolla/alrust/main/assets/logo.png" alt="AlRust logo" width="240">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="https://raw.githubusercontent.com/alhasanmolla/alrust/main/assets/logo-dark.svg">
+    <img src="https://raw.githubusercontent.com/alhasanmolla/alrust/main/assets/logo.png" alt="AlRust logo" width="360">
+  </picture>
 </p>
 
 # `alrust`

@@ -5,8 +5,8 @@ repo_url: https://github.com/alhasanmolla/alrust
 edit_uri: edit/main/docs/
 theme:
   name: material
-  logo: assets/logo.png
-  favicon: assets/logo.png
+  logo: assets/logo.svg
+  favicon: assets/favicon.png
   features:
     - content.action.edit
     - content.code.copy
@@ -14,9 +14,11 @@ theme:
   palette:
     - media: "(prefers-color-scheme: light)"
       scheme: default
+      primary: black
       toggle: { icon: material/brightness-7, name: Dark colors }
     - media: "(prefers-color-scheme: dark)"
       scheme: slate
+      primary: black
       toggle: { icon: material/brightness-4, name: Light colors }
 plugins:
   - search
