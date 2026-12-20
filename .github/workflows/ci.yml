@@ -93,9 +93,9 @@ jobs:
             numpy-spec: "numpy>=2.5"
           - os: macos-15
             python-version: "3.12"
-            # On a Mac, nn.LSTM of 2.16.0 fails for one sequence without gradients:
-            # https://github.com/pytorch/pytorch/issues/210121
-            torch-spec: "torch>=2.14,!=2.16.0"
+            # PyTorch's native macOS fallback disables MKLDNN for LSTM/GRU via
+            # alrust; see python/alrust/_gated.py.
+            torch-spec: "torch>=2.14"
             numpy-spec: "numpy>=2.5"
           - os: windows-latest
             python-version: "3.12"

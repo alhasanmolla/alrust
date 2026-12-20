@@ -49,20 +49,9 @@ processor.
 note, and it comes once.
 
 **On my Mac I get "could not create a primitive".** This is a [bug in PyTorch
-2.16.0](https://github.com/pytorch/pytorch/issues/210121), with or without alrust: on Apple Silicon its LSTM fails if you give it
-one sequence inside `torch.no_grad()`. Install an older version with `python -m pip install "torch<2.16"`, or switch off the part
-that fails:
-
-```python
-lstm = alrust.nn.LSTM(8, 32)
-with torch.no_grad(), torch.backends.mkldnn.flags(enabled=False):
-    output, memory = lstm(torch.randn(10, 1, 8))
-print(output.shape)
-```
-
-```text
-torch.Size([10, 1, 32])
-```
+2.14.0 and later](https://github.com/pytorch/pytorch/issues/210121), with or without alrust: on Apple Silicon its LSTM fails if
+you give it one sequence inside `torch.no_grad()`. The alrust package wraps native LSTM, GRU and RNN forwards on macOS
+and disables MKLDNN only while those forwards run, so no workaround is needed in application code.
 
 ## Report a problem
 

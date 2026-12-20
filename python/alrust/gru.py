@@ -85,7 +85,10 @@ class AlRustGRU(nn.GRU):
         self, input: torch.Tensor | PackedSequence, hx: torch.Tensor | None = None
     ) -> tuple[torch.Tensor | PackedSequence, torch.Tensor]:
         out = _gated.run(self, input, hx, 1, _kernel)
-        return super().forward(input, hx) if out is None else out
+        if out is not None:
+            return out
+        with _gated.native_rnn_fallback():
+            return super().forward(input, hx)
 
 
 def _kernel(

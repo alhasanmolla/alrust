@@ -6,7 +6,9 @@ from __future__ import annotations
 import copy
 import io
 import pickle
+import sys
 from collections.abc import Iterator
+from contextlib import contextmanager
 from typing import Any
 
 import pytest
@@ -17,7 +19,7 @@ from hypothesis import strategies as st
 from torch.nn.utils.rnn import PackedSequence, pack_padded_sequence
 
 import alrust
-from alrust import _raw, router
+from alrust import _gated, _raw, router
 from alrust.gru import AlRustGRU
 from alrust.lstm import AlRustLSTM
 
@@ -25,6 +27,51 @@ TOL = {torch.float32: 2e-5, torch.float64: 1e-11}
 OURS: dict[str, Any] = {"LSTM": AlRustLSTM, "GRU": AlRustGRU}
 REF: dict[str, Any] = {"LSTM": nn.LSTM, "GRU": nn.GRU}
 KINDS = pytest.mark.parametrize("kind", ["LSTM", "GRU"])
+
+
+@pytest.mark.parametrize("platform, enabled", [("darwin", False), ("linux", None)])
+def test_native_fallback_disables_mkldnn_on_macos(
+    monkeypatch: pytest.MonkeyPatch, platform: str, enabled: bool | None
+) -> None:
+    calls: list[bool] = []
+
+    @contextmanager
+    def flags(*, enabled: bool) -> Iterator[None]:
+        calls.append(enabled)
+        yield
+
+    monkeypatch.setattr(sys, "platform", platform)
+    monkeypatch.setattr(torch.backends.mkldnn, "flags", flags)
+    with _gated.native_rnn_fallback():
+        pass
+    assert calls == ([] if enabled is None else [enabled])
+
+
+@pytest.mark.parametrize("kind", [nn.LSTM, nn.GRU, nn.RNN])
+def test_native_rnn_forward_is_wrapped_on_macos(
+    monkeypatch: pytest.MonkeyPatch, kind: type[Any]
+) -> None:
+    calls: list[bool] = []
+
+    @contextmanager
+    def flags(*, enabled: bool) -> Iterator[None]:
+        calls.append(enabled)
+        yield
+
+    monkeypatch.setattr(sys, "platform", "darwin")
+    monkeypatch.setattr(torch.backends.mkldnn, "flags", flags)
+    monkeypatch.setattr(_gated, "_native_rnn_forwards_installed", False)
+
+    def original(self: Any, *args: Any, **kwargs: Any) -> torch.Tensor:
+        del self, args, kwargs
+        return torch.zeros(1)
+
+    monkeypatch.setattr(kind, "forward", original)
+    _gated.install_native_rnn_fallback()
+    assert kind.forward is not original
+
+    kind(1, 1)(torch.randn(1, 1, 1))
+    assert calls == [False]
 
 
 class _Calls:
