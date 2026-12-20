@@ -93,8 +93,9 @@ jobs:
             numpy-spec: "numpy>=2.5"
           - os: macos-15
             python-version: "3.12"
-            # On a Mac, PyTorch 2.15.0 and 2.16.0 fail to create one-sequence
-            # LSTM primitives: https://github.com/pytorch/pytorch/issues/210121
+            # On macOS, PyTorch MKLDNN can fail to create short-sequence LSTM
+            # primitives: https://github.com/pytorch/pytorch/issues/210121
+            # The pytest fixture in python/tests/conftest.py disables MKLDNN.
             torch-spec: "torch==2.14.0"
             numpy-spec: "numpy>=2.5"
           - os: windows-latest
