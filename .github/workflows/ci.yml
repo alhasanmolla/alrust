@@ -93,9 +93,9 @@ jobs:
             numpy-spec: "numpy>=2.5"
           - os: macos-15
             python-version: "3.12"
-            # On a Mac, nn.LSTM of 2.16.0 fails for one sequence without gradients:
-            # https://github.com/pytorch/pytorch/issues/210121
-            torch-spec: "torch>=2.14,!=2.16.0"
+            # On a Mac, PyTorch 2.15.0 and 2.16.0 fail to create one-sequence
+            # LSTM primitives: https://github.com/pytorch/pytorch/issues/210121
+            torch-spec: "torch==2.14.0"
             numpy-spec: "numpy>=2.5"
           - os: windows-latest
             python-version: "3.12"
