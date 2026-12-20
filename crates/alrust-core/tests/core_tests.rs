@@ -248,9 +248,10 @@ fn miri_safe_activations_and_simd_parity() {
     }
 
     // f32 SIMD vs high-precision f64 reference on a large array (triggers AVX2 + Rayon)
-    let big_f64 = lcg_vec(404, 40_000, 12.0);
+    let len = if cfg!(miri) { 500 } else { 40_000 }; // Miri is slow and builds without both
+    let big_f64 = lcg_vec(404, len, 12.0);
     let big_f32: Vec<f32> = big_f64.iter().map(|&v| v as f32).collect();
-    let go_f32: Vec<f32> = lcg_vec(405, 40_000, 1.0)
+    let go_f32: Vec<f32> = lcg_vec(405, len, 1.0)
         .into_iter()
         .map(|v| v as f32)
         .collect();

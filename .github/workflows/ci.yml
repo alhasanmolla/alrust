@@ -60,7 +60,11 @@ jobs:
         with:
           components: miri
       - name: Miri check on scalar pure-Rust core tests
-        run: cargo +nightly miri test -p alrust-core --no-default-features -- miri_safe
+        # Miri looks for memory errors here. By default it also adds random errors of up to 4 ULP to
+        # tanh and exp, and the derivative of GELU (tanh) multiplies those by about 100.
+        env:
+          MIRIFLAGS: -Zmiri-no-extra-rounding-error
+        run: cargo +nightly miri test -p alrust-core --no-default-features --no-fail-fast -- miri_safe
 
   python-lint:
     runs-on: ubuntu-latest
@@ -87,7 +91,7 @@ jobs:
             python-version: "3.12"
             torch-spec: "torch>=2.14"
             numpy-spec: "numpy>=2.5"
-          - os: macos-14
+          - os: macos-15
             python-version: "3.12"
             torch-spec: "torch>=2.14"
             numpy-spec: "numpy>=2.5"
@@ -96,6 +100,9 @@ jobs:
             torch-spec: "torch>=2.14"
             numpy-spec: "numpy>=2.5"
     runs-on: ${{ matrix.os }}
+    defaults:
+      run:
+        shell: bash # PowerShell does not expand dist/*.whl
     steps:
       - uses: actions/checkout@v7
       - uses: dtolnay/rust-toolchain@stable
