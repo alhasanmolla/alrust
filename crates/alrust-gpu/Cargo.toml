@@ -1,0 +1,24 @@
+[package]
+name = "alrust-gpu"
+version.workspace = true
+edition.workspace = true
+# cudarc needs libloading 0.9, whose oldest supported Rust is 1.88.
+rust-version = "1.88"
+license.workspace = true
+description = "Conditional v2 CUDA kernels for alrust."
+
+[features]
+default = []
+cuda = ["dep:cudarc"]
+# Compile the kernel source as C++ and test it on the CPU; see tests/host_kernels.rs.
+host-test = ["dep:cc"]
+
+[dependencies]
+cudarc = { workspace = true, optional = true }
+
+[build-dependencies]
+cc = { workspace = true, optional = true }
+
+[dev-dependencies]
+alrust-core = { path = "../alrust-core" }
+proptest = { workspace = true }

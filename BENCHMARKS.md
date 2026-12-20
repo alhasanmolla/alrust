@@ -1,0 +1,1051 @@
+# `alrust` Benchmarks & Gate Log
+
+**Tags used here**
+
+| Tag | Meaning |
+| :--- | :--- |
+| `VERIFIED (local)` | Produced by the command shown, on the machine shown, by the script that wrote the section |
+| `UNVERIFIED (server)` | Measured on a 2-core cloud server during development. Not a claim about your machine |
+| `VERIFIED-PASS` | At least 1.30x faster than the fastest alternative that ran |
+| `VERIFIED-FAIL/SLOWER` | Below 1.30x. Losses stay in the table |
+| `BELOW GATE` | Missed 1.30x, even if faster than PyTorch. Never counted as a pass |
+| `STATUS: FAILED / NOT ADOPTED` | Built and measured, not used by the library |
+
+Regenerate everything with `python scripts/run_phase1.py --competitors`.
+
+## Reference machine
+
+- **CPU:** AMD Ryzen 7 5800X (8 cores / 16 threads), Windows 10 Pro `10.0.19045`
+- **GPU:** NVIDIA GeForce RTX 3060 (12 GB), driver `560.94`, CUDA `12.6`
+- **Rust:** `1.100.1`, release profile with `lto = "thin"`
+- **Python:** `3.12.10`, PyTorch `2.14.1+cu126`, NumPy `2.5.5`
+
+## Wins, losses and decisions
+
+| Part | Reference machine, `VERIFIED (local)` unless noted | Decision |
+| :--- | :--- | :--- |
+| RNN, 32 or more steps, H up to 256 (dense and ragged) | 1.47x to 25x | Rust |
+| RNN, 32 steps, H=512, dense | 0.98x to 1.33x | PyTorch |
+| RNN, one step, inference, small (`B * H * H` up to 131,072) | 1.4x to 2.2x | Rust |
+| RNN, one step, otherwise | 0.20x to 0.99x, and 1.48x for `B=1 H=512` inference | PyTorch |
+| RNN, 2 to 8 steps, H up to 256 | 1.17x to 3.17x where Rust is used, with misses at H=256: see [gate exceptions](#gate-exceptions) | Rust from 6 steps, or from 2 for small inference; otherwise PyTorch |
+| RNN, variable length, no padding (`forward_jagged`) | 3.0x to 19.0x | Rust |
+| SiLU | 1.8x at 16k and 1.6x to 2.6x at 1M; 64k and 256k passed in some runs and failed in others | Rust only around 16k and from 524k |
+| GELU (exact) | 2.5x to 6.0x up to 4k; 0.66x to 1.46x above, changing between runs | Rust below 8k |
+| GELU (tanh) | 1.9x to 4.1x, but 0.7x at 64 and 0.9x to 1.1x at 64k | Rust from 2k to 16k and from 131k |
+| Mish | 3.8x to 13.2x from 4k, 0.65x to 0.8x at 64 | Rust from 512 |
+| Activations, forward + backward | 1M: SiLU 1.4x to 1.8x, GELU (tanh) 2.2x to 3.0x, Mish 6.5x to 8.3x. 4k: 0.56x to 1.40x. SiLU drops below 1.3x when calls alternate with PyTorch, but was never slower | Rust for large tensors only; exact GELU always PyTorch |
+| LSTM, one layer, packed, against PyTorch's packed route | 1.52x to 65x over three runs, 60 of 60 rows each time | `GATE PASSED`: Rust, inside the [rule](#lstm-and-gru-for-packed-input) |
+| LSTM, one layer, packed, against padding | 0.68x to 5.7x. With less than 5 % padding only 5 of 30 rows reach 1.3x, and in 5 to 7 padding is faster than alrust | For information: with little padding, try a padded `nn.LSTM` |
+| LSTM, one layer, dense | Small batches 0.84x to 3.21x (14 of 18 rows), large ones 1.12x to 1.28x | `STATUS: FAILED / NOT ADOPTED`: PyTorch |
+| LSTM, dense, inference on 1 to 4 sequences | 1.31x to 2.97x, median 2.0x, 41 of 41 rows. An earlier gate with H up to 512 was `NOT PASSED` (33 of 36) | `GATE PASSED`: Rust for H=64 to 256, inside the [rule](#dense-lstm-input-inference-on-1-to-4-sequences) |
+| GRU, one layer, packed | 1.74x to 76x against PyTorch's packed route, 1.54x to 81x against padding, 60 of 60 rows each | `GATE PASSED`: Rust, inside the [rule](#lstm-and-gru-for-packed-input) |
+| LSTM, packed, several layers, both directions, dropout | 1.40x to 17x, 50 of 50 rows. Against padding 0.59x to 4.8x | `GATE PASSED`: Rust, [same rule](#several-layers-both-directions-dropout) |
+| GRU, packed, the same | 1.52x to 24x, 50 of 50 rows. Against padding 1.61x to 27x | `GATE PASSED`: Rust, [same rule](#several-layers-both-directions-dropout) |
+| Neighbor sampling, CPU | 11.9x to 15x | Rust |
+| Neighbor sampling, GPU | 2.9x to 3.3x | Rust / CUDA |
+| Multi-hop sampling, CPU | 6.5x to 12.6x over PyTorch ops. Over PyG's `pyg_lib` 0.9.0, in four runs: 2.1x to 2.5x (100k nodes), 3.1x to 4.2x (1M nodes); with one alrust thread 1.7x to 2.1x and 2.3x to 2.5x | Rust |
+| Multi-hop sampling, GPU | 1.6x to 2.7x. With 512 seeds, the CPU kernel plus the copy is about as fast (1.9 to 2.3 ms against 2.0 to 2.2 ms) | Rust / CUDA |
+| Mish, GPU | 0.41x to 0.99x: PyTorch's kernel is already limited by memory bandwidth, and for small inputs by launch overhead | `STATUS: FAILED / NOT ADOPTED` |
+| RNN, GPU | not written | `FALLBACK TO PYTORCH GPU` (cuDNN) |
+
+### Gate exceptions
+
+Cases that Rust handles although they missed the 1.30x gate in at least one run. They are faster than PyTorch, but
+they are not gate passes.
+
+| Case | Measured | Status | Why Rust still runs it |
+| :--- | :--- | :--- | :--- |
+| Dense tanh RNN, training, `B=64 T=8 H=256` | 1.15x to 1.22x in six runs, `VERIFIED (local)` | `BELOW GATE` | The rule covers all batch sizes from 6 steps on, and PyTorch would be slower here too |
+| Dense tanh RNN, training, `B=8 T=8 H=256` | 1.22x to 1.33x in six runs, `VERIFIED (local)` | `BELOW GATE` | Same |
+| Dense tanh RNN, inference, `B=8 T=8 H=256` | 1.23x to 1.43x in six runs, `VERIFIED (local)` | `BELOW GATE` | Same |
+
+### Memory, compared with PyTorch
+
+Extra peak memory of one call, from [Memory](#memory). Below 1.00x is a win.
+
+| Part | alrust / PyTorch | |
+| :--- | :--- | :--- |
+| Tanh RNN, training, dense | 1.51x | Loss |
+| Tanh RNN, training, variable length | 1.30x (1.25x to 1.36x in earlier runs) | Loss |
+| LSTM, training, variable length | 0.70x (H=128), 0.69x (H=256) | Win |
+| GRU, training, variable length | 0.78x (H=128), 0.71x (H=256) | Win |
+| The same with 2 layers and both directions, H=128 | 0.77x (LSTM), 0.78x (GRU) | Win |
+| Multi-hop sampling, CPU | 0.77x | Win |
+| Multi-hop sampling, GPU (VRAM) | 1.09x | Loss |
+
+---
+
+## LSTM and GRU for packed input
+
+**Status, 2026-12-20: `GATE PASSED` for both models**, 60 of 60 rows each, with the rule, gate and lengths fixed
+before any run on the reference machine.
+
+| Reference machine, `VERIFIED (local)` | Against the packed route (gate) | Against padding (information) |
+| :--- | :--- | :--- |
+| LSTM, less than 5 % padding, 30 rows | 1.52x to 24x | 0.68x to 2.5x; 5 rows reach 1.3x, 7 are below 1x |
+| LSTM, 43 % padding and more, 30 rows | 1.61x to 53x | 1.35x to 5.4x |
+| GRU, less than 5 % padding, 30 rows | 1.76x to 25x | 1.54x to 21x |
+| GRU, 43 % padding and more, 30 rows | 1.82x to 61x | 2.56x to 66x |
+
+The highest numbers come from one long sequence among short ones. The tables below are from a second run with the same
+shapes: again 60 of 60 for both, LSTM from 1.55x, GRU from 1.74x.
+
+**Why a new gate.** The [earlier one](#earlier-gate-against-padding) compared a `PackedSequence` with the fastest
+PyTorch variant, usually the padded one. But a `PackedSequence` that alrust does not take runs in PyTorch's
+*packed* route, which was 2.2x to 21x slower than Rust for the LSTM batches with H=256 that the old rule sent
+there. The new gate compares with what really runs.
+
+**This makes the gate easier.** Anyone who can pad instead should look at the column "Over padded": with little
+padding, PyTorch's dense LSTM can be faster than alrust. It needs other input, though, and returns the state after
+the padding instead of after the last real step.
+
+**Rule** (`alrust.router.use_rust_gated`), the same for both models. Rust runs a `PackedSequence` if all of this
+holds, PyTorch runs everything else:
+
+- The lengths differ. If they are all equal, PyTorch's LSTM runs its fast dense kernel even for a
+  `PackedSequence` (checked with the profiler of PyTorch 2.16; 2.6 does not do this yet). Such a batch counts as
+  dense for the GRU as well.
+- At least 16 steps and 16 sequences, hidden size 32 to 256. With 5 to 9 steps and H=256, Rust was often slower
+  than PyTorch on the development server.
+- `float32`, on a CPU where PyTorch uses AVX2. AVX-512 was not measured.
+
+**Gate:** 60 target rows per model with lengths not used before, 30 of them with less than 5 % padding, and the
+edges of the rule among them. Every one must reach 1.30x over PyTorch's packed route. One miss and it is not
+passed. Padding and the information rows do not count.
+
+Development server (2 cores, PyTorch limited to AVX2), before that: LSTM 52 of 60, GRU 49 of 60, `UNVERIFIED
+(server)`. Nothing was changed after that trial.
+
+**Outside the rule**, from the information rows: with equal lengths the LSTM reaches 1.35x and 1.14x, so leaving it to
+PyTorch is right. The GRU reaches 5.5x and 4.5x there, 3.4x to 13x with 4 sequences and 1.9x to 2.9x with 8 steps. The
+rule is stricter than the GRU needs, but these are single shapes, not a gate.
+
+### LSTM, packed input
+
+<!-- lstm-packed:begin -->
+**VERIFIED (local)** 2026-12-20 21:01, `python python/benchmarks/bench_gated.py --update-benchmarks`. Windows-10-10.0.19045-SP0, AMD64 Family 25 Model 33 Stepping 0, AuthenticAMD, Python 3.12.10, PyTorch 2.14.1+cu126, 8 threads each, median ms per call.
+
+| Shape | Padding | Mode | `alrust` (ms) | PyTorch packed (ms) | PyTorch padded (ms) | padded + `torch.compile` (ms) | Over packed (gate) | Over padded | Status |
+| :--- | :--- | :--- | :--- | :--- | :--- | :--- | :--- | :--- | :--- |
+| 40 seq, len 44-48, H=32 | 1.042x | inference | 0.2430 | 2.9865 | 0.5305 | 0.5616 | 12.29x | 2.18x | `PASS` |
+| 40 seq, len 44-48, H=32 | 1.042x | training | 1.0991 | 14.9789 | 2.0594 | 2.0646 | 13.63x | 1.87x | `PASS` |
+| 40 seq, len 44-48, H=64 | 1.042x | inference | 0.7340 | 4.0619 | 0.8678 | 0.8809 | 5.53x | 1.18x | `PASS` |
+| 40 seq, len 44-48, H=64 | 1.042x | training | 2.4930 | 19.5824 | 3.0317 | 3.1868 | 7.85x | 1.22x | `PASS` |
+| 40 seq, len 44-48, H=128 | 1.042x | inference | 1.6166 | 6.8863 | 2.0737 | 2.0996 | 4.26x | 1.28x | `PASS` |
+| 40 seq, len 44-48, H=128 | 1.042x | training | 5.6394 | 26.3719 | 6.7788 | 6.8833 | 4.68x | 1.20x | `PASS` |
+| 40 seq, len 44-48, H=256 | 1.042x | inference | 5.2210 | 13.4204 | 6.1121 | 6.0994 | 2.57x | 1.17x | `PASS` |
+| 40 seq, len 44-48, H=256 | 1.042x | training | 18.5122 | 47.5852 | 23.2207 | 23.4774 | 2.57x | 1.25x | `PASS` |
+| 16 seq, len 99-100, H=32 | 1.004x | inference | 0.2723 | 4.8439 | 0.6695 | 0.7110 | 17.79x | 2.46x | `PASS` |
+| 16 seq, len 99-100, H=32 | 1.004x | training | 1.1587 | 31.8704 | 2.1754 | 2.2044 | 27.50x | 1.88x | `PASS` |
+| 16 seq, len 99-100, H=128 | 1.004x | inference | 1.9878 | 9.7455 | 1.9556 | 1.9586 | 4.90x | 0.98x | `PASS` |
+| 16 seq, len 99-100, H=128 | 1.004x | training | 5.7782 | 45.5958 | 6.9477 | 6.8803 | 7.89x | 1.19x | `PASS` |
+| 16 seq, len 99-100, H=256 | 1.004x | inference | 6.7256 | 16.3675 | 5.4055 | 5.4316 | 2.43x | 0.80x | `PASS` |
+| 16 seq, len 99-100, H=256 | 1.004x | training | 18.6983 | 66.0247 | 19.9448 | 19.4888 | 3.53x | 1.04x | `PASS` |
+| 56 seq, 55 of 30 and one of 29, H=64 | 1.001x | inference | 0.7336 | 3.1159 | 0.7476 | 0.7932 | 4.25x | 1.02x | `PASS` |
+| 56 seq, 55 of 30 and one of 29, H=64 | 1.001x | training | 2.4501 | 12.7953 | 2.6493 | 2.6753 | 5.22x | 1.08x | `PASS` |
+| 56 seq, 55 of 30 and one of 29, H=128 | 1.001x | inference | 1.6626 | 5.2077 | 1.8047 | 1.8419 | 3.13x | 1.09x | `PASS` |
+| 56 seq, 55 of 30 and one of 29, H=128 | 1.001x | training | 5.5809 | 18.4987 | 5.8736 | 5.9350 | 3.31x | 1.05x | `PASS` |
+| 56 seq, 55 of 30 and one of 29, H=256 | 1.001x | inference | 5.4292 | 10.2138 | 5.2969 | 5.3177 | 1.88x | 0.98x | `PASS` |
+| 56 seq, 55 of 30 and one of 29, H=256 | 1.001x | training | 18.9199 | 39.8456 | 19.3647 | 19.8577 | 2.11x | 1.02x | `PASS` |
+| 20 seq, len 15-16, H=32 | 1.036x | inference | 0.1833 | 0.9472 | 0.2468 | 0.2789 | 5.17x | 1.35x | `PASS` |
+| 20 seq, len 15-16, H=32 | 1.036x | training | 0.6184 | 4.8155 | 0.7955 | 0.8057 | 7.79x | 1.29x | `PASS` |
+| 20 seq, len 15-16, H=128 | 1.036x | inference | 0.4697 | 1.6219 | 0.5218 | 0.5581 | 3.45x | 1.11x | `PASS` |
+| 20 seq, len 15-16, H=128 | 1.036x | training | 1.4486 | 6.8606 | 1.7918 | 1.7759 | 4.74x | 1.23x | `PASS` |
+| 20 seq, len 15-16, H=256 | 1.036x | inference | 1.7646 | 2.9618 | 1.2616 | 1.2698 | 1.68x | 0.71x | `PASS` |
+| 20 seq, len 15-16, H=256 | 1.036x | training | 4.8929 | 9.5371 | 4.3381 | 4.3443 | 1.95x | 0.89x | `PASS` |
+| 96 seq, len 21-23, H=64 | 1.040x | inference | 0.8580 | 2.9402 | 0.8922 | 0.9173 | 3.43x | 1.04x | `PASS` |
+| 96 seq, len 21-23, H=64 | 1.040x | training | 2.6505 | 11.7251 | 2.8923 | 2.9355 | 4.42x | 1.09x | `PASS` |
+| 96 seq, len 21-23, H=256 | 1.040x | inference | 6.6540 | 12.3379 | 6.9326 | 6.8201 | 1.85x | 1.02x | `PASS` |
+| 96 seq, len 21-23, H=256 | 1.040x | training | 22.4272 | 46.8255 | 27.5945 | 26.5439 | 2.09x | 1.18x | `PASS` |
+| 48 seq, len 25-75, H=32 | 1.436x | inference | 0.6236 | 5.1916 | 0.8819 | 0.8725 | 8.33x | 1.40x | `PASS` |
+| 48 seq, len 25-75, H=32 | 1.436x | training | 1.8082 | 27.0081 | 3.2808 | 3.3634 | 14.94x | 1.81x | `PASS` |
+| 48 seq, len 25-75, H=64 | 1.436x | inference | 1.0545 | 6.8951 | 1.4889 | 1.5024 | 6.54x | 1.41x | `PASS` |
+| 48 seq, len 25-75, H=64 | 1.436x | training | 3.3223 | 37.5592 | 5.5171 | 5.2811 | 11.31x | 1.59x | `PASS` |
+| 48 seq, len 25-75, H=128 | 1.436x | inference | 2.5504 | 10.5853 | 3.9042 | 3.9094 | 4.15x | 1.53x | `PASS` |
+| 48 seq, len 25-75, H=128 | 1.436x | training | 8.1945 | 47.8439 | 13.7275 | 13.6083 | 5.84x | 1.66x | `PASS` |
+| 48 seq, len 25-75, H=256 | 1.436x | inference | 8.9140 | 21.0377 | 13.3261 | 13.0585 | 2.36x | 1.46x | `PASS` |
+| 48 seq, len 25-75, H=256 | 1.436x | training | 29.0017 | 91.7910 | 43.9005 | 46.4079 | 3.17x | 1.51x | `PASS` |
+| 160 seq, len 37-120, H=64 | 1.484x | inference | 3.6810 | 17.4975 | 6.2842 | 6.2786 | 4.75x | 1.71x | `PASS` |
+| 160 seq, len 37-120, H=64 | 1.484x | training | 15.2658 | 111.8865 | 24.1630 | 23.6710 | 7.33x | 1.55x | `PASS` |
+| 160 seq, len 37-120, H=256 | 1.484x | inference | 42.6524 | 72.6175 | 59.8880 | 60.4178 | 1.70x | 1.40x | `PASS` |
+| 160 seq, len 37-120, H=256 | 1.484x | training | 121.5685 | 1528.7471 | 196.7136 | 201.1146 | 12.58x | 1.62x | `PASS` |
+| 36 seq, len 22-70, I=300, H=100 | 1.429x | inference | 1.8246 | 8.3020 | 3.5138 | 3.5432 | 4.55x | 1.93x | `PASS` |
+| 36 seq, len 22-70, I=300, H=100 | 1.429x | training | 6.2812 | 34.7163 | 10.8735 | 10.9506 | 5.53x | 1.73x | `PASS` |
+| 36 seq, len 22-70, I=300, H=200 | 1.429x | inference | 4.0222 | 13.1435 | 6.8843 | 6.6470 | 3.27x | 1.65x | `PASS` |
+| 36 seq, len 22-70, I=300, H=200 | 1.429x | training | 15.0366 | 53.7089 | 24.8323 | 24.4212 | 3.57x | 1.62x | `PASS` |
+| 80 seq, len 2-110, mostly short, H=64 | 3.211x | inference | 1.2752 | 9.4633 | 3.3475 | 3.4189 | 7.42x | 2.63x | `PASS` |
+| 80 seq, len 2-110, mostly short, H=64 | 3.211x | training | 3.6594 | 52.4401 | 14.2450 | 13.5437 | 14.33x | 3.70x | `PASS` |
+| 80 seq, len 2-110, mostly short, H=128 | 3.211x | inference | 2.7057 | 13.1178 | 8.8811 | 8.7955 | 4.85x | 3.25x | `PASS` |
+| 80 seq, len 2-110, mostly short, H=128 | 3.211x | training | 9.1230 | 64.0838 | 30.7829 | 30.0492 | 7.02x | 3.29x | `PASS` |
+| 80 seq, len 2-110, mostly short, H=256 | 3.211x | inference | 9.6548 | 25.6385 | 27.8386 | 27.6750 | 2.66x | 2.87x | `PASS` |
+| 80 seq, len 2-110, mostly short, H=256 | 3.211x | training | 31.0363 | 115.6764 | 93.9375 | 95.8680 | 3.73x | 3.03x | `PASS` |
+| 16 seq, one of 150 and 15 of 6, H=32 | 10.000x | inference | 0.1706 | 4.4390 | 0.9764 | 1.0399 | 26.02x | 5.72x | `PASS` |
+| 16 seq, one of 150 and 15 of 6, H=32 | 10.000x | training | 0.6125 | 39.7263 | 3.1302 | 3.0237 | 64.86x | 4.94x | `PASS` |
+| 16 seq, one of 150 and 15 of 6, H=256 | 10.000x | inference | 2.8300 | 10.8821 | 8.0427 | 8.0775 | 3.85x | 2.84x | `PASS` |
+| 16 seq, one of 150 and 15 of 6, H=256 | 10.000x | training | 6.7594 | 62.3316 | 27.1313 | 28.6621 | 9.22x | 4.01x | `PASS` |
+| 17 seq, one of 16 and 16 of 1, H=32 | 8.500x | inference | 0.0984 | 0.6134 | 0.2473 | 0.2817 | 6.23x | 2.51x | `PASS` |
+| 17 seq, one of 16 and 16 of 1, H=32 | 8.500x | training | 0.4314 | 4.5434 | 0.8150 | 0.8422 | 10.53x | 1.89x | `PASS` |
+| 17 seq, one of 16 and 16 of 1, H=256 | 8.500x | inference | 0.4149 | 1.2638 | 1.0948 | 1.1664 | 3.05x | 2.64x | `PASS` |
+| 17 seq, one of 16 and 16 of 1, H=256 | 8.500x | training | 1.2849 | 6.6427 | 4.0567 | 4.1906 | 5.17x | 3.16x | `PASS` |
+| outside the rule: 4 seq, len 35-45, H=128 | 1.104x | inference | 0.4129 | 2.5969 | 0.5523 | 0.5265 | 6.29x | 1.28x | information |
+| outside the rule: 4 seq, len 35-45, H=128 | 1.104x | training | 1.1358 | 12.9295 | 1.7455 | 1.8020 | 11.38x | 1.54x | information |
+| outside the rule: 4 seq, len 35-45, H=256 | 1.104x | inference | 1.4658 | 3.7714 | 1.0007 | 1.0249 | 2.57x | 0.68x | information |
+| outside the rule: 4 seq, len 35-45, H=256 | 1.104x | training | 3.9664 | 18.2218 | 3.4135 | 3.6036 | 4.59x | 0.86x | information |
+| outside the rule: 40 seq, len 7-8, H=128 | 1.067x | inference | 0.4013 | 1.2843 | 0.5081 | 0.5401 | 3.20x | 1.27x | information |
+| outside the rule: 40 seq, len 7-8, H=128 | 1.067x | training | 1.3826 | 4.1225 | 1.6877 | 1.7169 | 2.98x | 1.22x | information |
+| outside the rule: 40 seq, len 7-8, H=256 | 1.067x | inference | 1.5355 | 2.1332 | 1.1929 | 1.2081 | 1.39x | 0.78x | information |
+| outside the rule: 40 seq, len 7-8, H=256 | 1.067x | training | 5.5606 | 7.3870 | 4.8900 | 4.8719 | 1.33x | 0.88x | information |
+| outside the rule: 40 seq, all of 46, H=128 | 1.000x | inference | 1.9851 | 2.1752 | 2.1716 | 2.1750 | 1.10x | 1.09x | information |
+| outside the rule: 40 seq, all of 46, H=128 | 1.000x | training | 5.9649 | 6.5244 | 6.7615 | 6.5711 | 1.09x | 1.10x | information |
+| 48 seq, len 25-75, H=128, packing included | 1.436x | inference | 3.3391 | 10.7104 | 3.6874 | — | 3.21x | 1.10x | information |
+
+`GATE PASSED`: 60 of 60 target rows reached 1.3x over PyTorch's packed route.
+
+Against padded PyTorch, not part of the gate: 35 of 60 rows reached 1.3x, and in 5 padding was faster than alrust. Range 0.71x to 5.72x.
+<!-- lstm-packed:end -->
+
+### GRU, packed input
+
+<!-- gru-packed:begin -->
+**VERIFIED (local)** 2026-12-20 21:05, `python python/benchmarks/bench_gated.py --update-benchmarks`. Windows-10-10.0.19045-SP0, AMD64 Family 25 Model 33 Stepping 0, AuthenticAMD, Python 3.12.10, PyTorch 2.14.1+cu126, 8 threads each, median ms per call.
+
+| Shape | Padding | Mode | `alrust` (ms) | PyTorch packed (ms) | PyTorch padded (ms) | padded + `torch.compile` (ms) | Over packed (gate) | Over padded | Status |
+| :--- | :--- | :--- | :--- | :--- | :--- | :--- | :--- | :--- | :--- |
+| 40 seq, len 44-48, H=32 | 1.042x | inference | 0.2555 | 2.9764 | 2.5569 | 2.6811 | 11.65x | 10.01x | `PASS` |
+| 40 seq, len 44-48, H=32 | 1.042x | training | 1.1961 | 16.3353 | 13.2606 | 13.2053 | 13.66x | 11.04x | `PASS` |
+| 40 seq, len 44-48, H=64 | 1.042x | inference | 0.3510 | 3.3269 | 3.3115 | 3.2548 | 9.48x | 9.27x | `PASS` |
+| 40 seq, len 44-48, H=64 | 1.042x | training | 2.0511 | 16.9648 | 14.5063 | 15.5136 | 8.27x | 7.07x | `PASS` |
+| 40 seq, len 44-48, H=128 | 1.042x | inference | 0.8721 | 4.9761 | 4.7135 | 4.4457 | 5.71x | 5.10x | `PASS` |
+| 40 seq, len 44-48, H=128 | 1.042x | training | 4.6830 | 22.8032 | 18.8365 | 20.3828 | 4.87x | 4.02x | `PASS` |
+| 40 seq, len 44-48, H=256 | 1.042x | inference | 3.6468 | 10.3069 | 10.7286 | 10.9661 | 2.83x | 2.94x | `PASS` |
+| 40 seq, len 44-48, H=256 | 1.042x | training | 14.4052 | 39.6169 | 37.7944 | 38.3052 | 2.75x | 2.62x | `PASS` |
+| 16 seq, len 99-100, H=32 | 1.004x | inference | 0.2473 | 5.0313 | 4.6180 | 4.3689 | 20.34x | 17.67x | `PASS` |
+| 16 seq, len 99-100, H=32 | 1.004x | training | 1.1816 | 31.3418 | 24.8443 | 26.8717 | 26.53x | 21.03x | `PASS` |
+| 16 seq, len 99-100, H=128 | 1.004x | inference | 1.3236 | 6.8413 | 6.4786 | 6.6961 | 5.17x | 4.89x | `PASS` |
+| 16 seq, len 99-100, H=128 | 1.004x | training | 4.7987 | 41.3607 | 31.5806 | 32.2085 | 8.62x | 6.58x | `PASS` |
+| 16 seq, len 99-100, H=256 | 1.004x | inference | 4.7291 | 12.1988 | 12.1567 | 12.5961 | 2.58x | 2.57x | `PASS` |
+| 16 seq, len 99-100, H=256 | 1.004x | training | 15.1307 | 63.7776 | 52.9951 | 52.8506 | 4.22x | 3.49x | `PASS` |
+| 56 seq, 55 of 30 and one of 29, H=64 | 1.001x | inference | 0.4056 | 2.6548 | 2.6056 | 2.4535 | 6.55x | 6.05x | `PASS` |
+| 56 seq, 55 of 30 and one of 29, H=64 | 1.001x | training | 2.1370 | 12.4346 | 10.2276 | 10.8638 | 5.82x | 4.79x | `PASS` |
+| 56 seq, 55 of 30 and one of 29, H=128 | 1.001x | inference | 1.0338 | 3.7766 | 3.9156 | 3.7520 | 3.65x | 3.63x | `PASS` |
+| 56 seq, 55 of 30 and one of 29, H=128 | 1.001x | training | 4.9191 | 17.2113 | 14.9693 | 14.8315 | 3.50x | 3.02x | `PASS` |
+| 56 seq, 55 of 30 and one of 29, H=256 | 1.001x | inference | 3.4183 | 8.2787 | 7.9850 | 7.9555 | 2.42x | 2.33x | `PASS` |
+| 56 seq, 55 of 30 and one of 29, H=256 | 1.001x | training | 14.6336 | 31.8394 | 25.3483 | 27.1086 | 2.18x | 1.73x | `PASS` |
+| 20 seq, len 15-16, H=32 | 1.036x | inference | 0.1488 | 0.8302 | 0.7650 | 0.8306 | 5.58x | 5.14x | `PASS` |
+| 20 seq, len 15-16, H=32 | 1.036x | training | 0.5425 | 5.2356 | 4.3179 | 4.4586 | 9.65x | 7.96x | `PASS` |
+| 20 seq, len 15-16, H=128 | 1.036x | inference | 0.3758 | 1.4040 | 1.3246 | 1.4257 | 3.74x | 3.53x | `PASS` |
+| 20 seq, len 15-16, H=128 | 1.036x | training | 1.4152 | 7.2793 | 5.7073 | 5.9220 | 5.14x | 4.03x | `PASS` |
+| 20 seq, len 15-16, H=256 | 1.036x | inference | 1.0286 | 2.2649 | 2.2499 | 2.2600 | 2.20x | 2.19x | `PASS` |
+| 20 seq, len 15-16, H=256 | 1.036x | training | 3.2854 | 9.0172 | 8.4242 | 8.6846 | 2.74x | 2.56x | `PASS` |
+| 96 seq, len 21-23, H=64 | 1.040x | inference | 0.4504 | 2.4809 | 2.4663 | 2.4903 | 5.51x | 5.48x | `PASS` |
+| 96 seq, len 21-23, H=64 | 1.040x | training | 2.4344 | 11.8870 | 9.6848 | 9.5773 | 4.88x | 3.93x | `PASS` |
+| 96 seq, len 21-23, H=256 | 1.040x | inference | 4.2276 | 9.3521 | 9.5758 | 9.9481 | 2.21x | 2.27x | `PASS` |
+| 96 seq, len 21-23, H=256 | 1.040x | training | 16.7759 | 33.9735 | 29.4110 | 30.8699 | 2.03x | 1.75x | `PASS` |
+| 48 seq, len 25-75, H=32 | 1.436x | inference | 0.2885 | 4.2546 | 4.2682 | 4.1846 | 14.75x | 14.50x | `PASS` |
+| 48 seq, len 25-75, H=32 | 1.436x | training | 1.3940 | 26.4381 | 22.2610 | 21.5009 | 18.97x | 15.42x | `PASS` |
+| 48 seq, len 25-75, H=64 | 1.436x | inference | 0.4842 | 5.5059 | 5.6781 | 5.9496 | 11.37x | 11.73x | `PASS` |
+| 48 seq, len 25-75, H=64 | 1.436x | training | 2.6035 | 30.4216 | 23.2756 | 27.1966 | 11.68x | 8.94x | `PASS` |
+| 48 seq, len 25-75, H=128 | 1.436x | inference | 1.3042 | 7.3958 | 8.9588 | 8.7613 | 5.67x | 6.72x | `PASS` |
+| 48 seq, len 25-75, H=128 | 1.436x | training | 6.4479 | 41.6745 | 34.2209 | 39.1102 | 6.46x | 5.31x | `PASS` |
+| 48 seq, len 25-75, H=256 | 1.436x | inference | 5.3028 | 15.5082 | 18.9865 | 19.1992 | 2.92x | 3.58x | `PASS` |
+| 48 seq, len 25-75, H=256 | 1.436x | training | 20.5582 | 61.6703 | 63.8388 | 59.8062 | 3.00x | 2.91x | `PASS` |
+| 160 seq, len 37-120, H=64 | 1.484x | inference | 1.8037 | 14.3846 | 19.4198 | 20.3770 | 7.98x | 10.77x | `PASS` |
+| 160 seq, len 37-120, H=64 | 1.484x | training | 13.3905 | 83.9044 | 75.8259 | 74.3080 | 6.27x | 5.55x | `PASS` |
+| 160 seq, len 37-120, H=256 | 1.484x | inference | 28.3415 | 58.2214 | 78.8245 | 79.8673 | 2.05x | 2.78x | `PASS` |
+| 160 seq, len 37-120, H=256 | 1.484x | training | 91.5984 | 1109.8147 | 271.4283 | 286.5902 | 12.12x | 2.96x | `PASS` |
+| 36 seq, len 22-70, I=300, H=100 | 1.429x | inference | 1.4243 | 7.1053 | 7.9174 | 8.1368 | 4.99x | 5.56x | `PASS` |
+| 36 seq, len 22-70, I=300, H=100 | 1.429x | training | 5.6388 | 34.6207 | 33.4309 | 33.0355 | 6.14x | 5.86x | `PASS` |
+| 36 seq, len 22-70, I=300, H=200 | 1.429x | inference | 3.2224 | 10.8920 | 12.9497 | 13.0261 | 3.38x | 4.02x | `PASS` |
+| 36 seq, len 22-70, I=300, H=200 | 1.429x | training | 12.3749 | 48.0751 | 45.4486 | 42.5634 | 3.88x | 3.44x | `PASS` |
+| 80 seq, len 2-110, mostly short, H=64 | 3.211x | inference | 0.5881 | 6.6498 | 11.2022 | 11.8632 | 11.31x | 19.05x | `PASS` |
+| 80 seq, len 2-110, mostly short, H=64 | 3.211x | training | 3.0756 | 46.2205 | 49.8823 | 51.3340 | 15.03x | 16.22x | `PASS` |
+| 80 seq, len 2-110, mostly short, H=128 | 3.211x | inference | 1.7223 | 9.5488 | 19.7990 | 21.0991 | 5.54x | 11.50x | `PASS` |
+| 80 seq, len 2-110, mostly short, H=128 | 3.211x | training | 7.9219 | 54.9831 | 68.8526 | 71.3322 | 6.94x | 8.69x | `PASS` |
+| 80 seq, len 2-110, mostly short, H=256 | 3.211x | inference | 6.0486 | 19.9887 | 44.1784 | 44.9563 | 3.30x | 7.30x | `PASS` |
+| 80 seq, len 2-110, mostly short, H=256 | 3.211x | training | 25.3002 | 87.2353 | 137.1367 | 137.6937 | 3.45x | 5.42x | `PASS` |
+| 16 seq, one of 150 and 15 of 6, H=32 | 10.000x | inference | 0.1486 | 5.2758 | 7.1401 | 6.8156 | 35.50x | 45.86x | `PASS` |
+| 16 seq, one of 150 and 15 of 6, H=32 | 10.000x | training | 0.5443 | 41.4797 | 44.2125 | 45.7908 | 76.20x | 81.22x | `PASS` |
+| 16 seq, one of 150 and 15 of 6, H=256 | 10.000x | inference | 2.3244 | 9.6522 | 20.2762 | 20.0590 | 4.15x | 8.63x | `PASS` |
+| 16 seq, one of 150 and 15 of 6, H=256 | 10.000x | training | 5.3993 | 60.3024 | 85.3824 | 86.4504 | 11.17x | 15.81x | `PASS` |
+| 17 seq, one of 16 and 16 of 1, H=32 | 8.500x | inference | 0.0835 | 0.6462 | 0.8226 | 0.8917 | 7.74x | 9.85x | `PASS` |
+| 17 seq, one of 16 and 16 of 1, H=32 | 8.500x | training | 0.3749 | 4.5639 | 4.6553 | 4.6506 | 12.17x | 12.40x | `PASS` |
+| 17 seq, one of 16 and 16 of 1, H=256 | 8.500x | inference | 0.3764 | 1.2011 | 2.1808 | 2.1910 | 3.19x | 5.79x | `PASS` |
+| 17 seq, one of 16 and 16 of 1, H=256 | 8.500x | training | 1.0751 | 5.9900 | 8.4302 | 7.8777 | 5.57x | 7.33x | `PASS` |
+| outside the rule: 4 seq, len 35-45, H=128 | 1.104x | inference | 0.3303 | 2.5778 | 2.1957 | 2.2746 | 7.80x | 6.65x | information |
+| outside the rule: 4 seq, len 35-45, H=128 | 1.104x | training | 1.0123 | 15.3287 | 14.0380 | 14.3108 | 15.14x | 13.87x | information |
+| outside the rule: 4 seq, len 35-45, H=256 | 1.104x | inference | 0.9403 | 3.3702 | 3.4079 | 3.5714 | 3.58x | 3.62x | information |
+| outside the rule: 4 seq, len 35-45, H=256 | 1.104x | training | 3.0183 | 17.9505 | 16.4496 | 15.8814 | 5.95x | 5.26x | information |
+| outside the rule: 40 seq, len 7-8, H=128 | 1.067x | inference | 0.3245 | 0.9803 | 0.9219 | 0.9726 | 3.02x | 2.84x | information |
+| outside the rule: 40 seq, len 7-8, H=128 | 1.067x | training | 1.3635 | 3.7511 | 3.4990 | 3.4649 | 2.75x | 2.54x | information |
+| outside the rule: 40 seq, len 7-8, H=256 | 1.067x | inference | 0.7907 | 1.7413 | 1.7300 | 1.8070 | 2.20x | 2.19x | information |
+| outside the rule: 40 seq, len 7-8, H=256 | 1.067x | training | 2.8863 | 5.4497 | 5.6306 | 5.7670 | 1.89x | 1.95x | information |
+| outside the rule: 40 seq, all of 46, H=128 | 1.000x | inference | 0.9341 | 5.0274 | 4.9835 | 4.9835 | 5.38x | 5.33x | information |
+| outside the rule: 40 seq, all of 46, H=128 | 1.000x | training | 4.7171 | 23.3609 | 19.5055 | 19.3687 | 4.95x | 4.11x | information |
+| 48 seq, len 25-75, H=128, packing included | 1.436x | inference | 2.3095 | 7.8465 | 8.3841 | — | 3.40x | 3.63x | information |
+
+`GATE PASSED`: 60 of 60 target rows reached 1.3x over PyTorch's packed route.
+
+Against padded PyTorch, not part of the gate: 60 of 60 rows reached 1.3x, and in 0 padding was faster than alrust. Range 1.73x to 81.22x.
+<!-- gru-packed:end -->
+
+### Several layers, both directions, dropout
+
+**Status, 2026-12-20: `GATE PASSED` for both models**, 50 of 50 rows each. Rule, shapes and pass mark were committed
+before the first trial run.
+
+| Reference machine, `VERIFIED (local)` | Against the packed route (gate) | Against padding (information) |
+| :--- | :--- | :--- |
+| LSTM, less than 5 % padding, 22 rows | 1.41x to 13x | 0.59x to 1.5x; 5 rows reach 1.3x, 6 are below 1x |
+| LSTM, 42 % padding and more, 28 rows | 1.96x to 17x | 1.06x to 4.8x |
+| GRU, less than 5 % padding, 22 rows | 1.52x to 15x | 1.61x to 13x |
+| GRU, the other 28 rows | 2.45x to 22x | 2.60x to 27x |
+
+The lowest rows are short sequences (16 to 17 steps) with H=256 in inference. Dropout in training reaches 1.96x to 9.3x
+(LSTM) and 2.45x to 13x (GRU), so the PyTorch operation between the layers does not endanger the gate.
+
+The routing rule is the one above; the number of layers and directions does not change it. Every layer and direction uses
+the kernels that passed the gate above. New are the copies that reverse the sequences and join both directions: 1.5 %
+(H=256) to 11 % (H=32) of an inference call with two layers and both directions on the development server.
+
+**Gate:** 50 target rows per model with lengths not used before, through `bench_stacked.py`. Every one must reach 1.30x
+over PyTorch's packed route. Padding is measured for information.
+
+Development server before that: 41 of 50 for both, `UNVERIFIED (server)`. Nothing was changed after that run.
+
+#### LSTM, stacked
+
+<!-- lstm-stacked:begin -->
+**VERIFIED (local)** 2026-12-20 20:54, `python python/benchmarks/bench_stacked.py --update-benchmarks`. Windows-10-10.0.19045-SP0, AMD64 Family 25 Model 33 Stepping 0, AuthenticAMD, Python 3.12.10, PyTorch 2.14.1+cu126, 8 threads each, median ms per call.
+
+| Shape | Padding | Mode | `alrust` (ms) | PyTorch packed (ms) | PyTorch padded (ms) | Over packed (gate) | Over padded | Status |
+| :--- | :--- | :--- | :--- | :--- | :--- | :--- | :--- | :--- |
+| 2 layers, both directions: 28 seq, len 52-56, H=32 | 1.042x | inference | 1.3766 | 14.9401 | 2.3794 | 10.85x | 1.73x | `PASS` |
+| 2 layers, both directions: 28 seq, len 52-56, H=32 | 1.042x | training | 5.3927 | 78.5211 | 8.3714 | 14.56x | 1.55x | `PASS` |
+| 2 layers, both directions: 28 seq, len 52-56, H=64 | 1.042x | inference | 3.8779 | 19.9422 | 4.7768 | 5.14x | 1.23x | `PASS` |
+| 2 layers, both directions: 28 seq, len 52-56, H=64 | 1.042x | training | 12.0852 | 91.6291 | 16.2803 | 7.58x | 1.35x | `PASS` |
+| 2 layers, both directions: 28 seq, len 52-56, H=128 | 1.042x | inference | 8.0251 | 31.9512 | 10.0740 | 3.98x | 1.26x | `PASS` |
+| 2 layers, both directions: 28 seq, len 52-56, H=128 | 1.042x | training | 28.2844 | 135.5234 | 36.3404 | 4.79x | 1.28x | `PASS` |
+| 2 layers, both directions: 28 seq, len 52-56, H=256 | 1.042x | inference | 28.3182 | 58.4503 | 28.4286 | 2.06x | 1.00x | `PASS` |
+| 2 layers, both directions: 28 seq, len 52-56, H=256 | 1.042x | training | 96.0242 | 228.6231 | 112.0256 | 2.38x | 1.17x | `PASS` |
+| 2 layers: 28 seq, len 52-56, H=128 | 1.042x | inference | 3.4375 | 15.4467 | 4.0961 | 4.49x | 1.19x | `PASS` |
+| 2 layers: 28 seq, len 52-56, H=128 | 1.042x | training | 12.0979 | 61.0482 | 13.4335 | 5.05x | 1.11x | `PASS` |
+| 2 layers: 28 seq, len 52-56, H=256 | 1.042x | inference | 11.0739 | 26.3833 | 11.6130 | 2.38x | 1.05x | `PASS` |
+| 2 layers: 28 seq, len 52-56, H=256 | 1.042x | training | 38.4440 | 103.8966 | 41.3985 | 2.70x | 1.08x | `PASS` |
+| 1 layer, both directions: 18 seq, len 16-17, H=32 | 1.023x | inference | 0.4158 | 2.2376 | 0.5785 | 5.38x | 1.39x | `PASS` |
+| 1 layer, both directions: 18 seq, len 16-17, H=32 | 1.023x | training | 1.3977 | 11.0736 | 1.7453 | 7.92x | 1.25x | `PASS` |
+| 1 layer, both directions: 18 seq, len 16-17, H=128 | 1.023x | inference | 1.0342 | 3.6215 | 1.2356 | 3.50x | 1.19x | `PASS` |
+| 1 layer, both directions: 18 seq, len 16-17, H=128 | 1.023x | training | 3.3434 | 16.4533 | 4.1344 | 4.92x | 1.24x | `PASS` |
+| 1 layer, both directions: 18 seq, len 16-17, H=256 | 1.023x | inference | 3.9478 | 6.6497 | 2.7526 | 1.68x | 0.70x | `PASS` |
+| 1 layer, both directions: 18 seq, len 16-17, H=256 | 1.023x | training | 10.9067 | 24.3410 | 9.5664 | 2.23x | 0.88x | `PASS` |
+| 2 layers, both directions: 18 seq, len 16-17, H=64 | 1.023x | inference | 1.0928 | 5.0783 | 1.6311 | 4.65x | 1.49x | `PASS` |
+| 2 layers, both directions: 18 seq, len 16-17, H=64 | 1.023x | training | 4.4128 | 24.4200 | 5.1148 | 5.53x | 1.16x | `PASS` |
+| 2 layers, both directions: 18 seq, len 16-17, H=256 | 1.023x | inference | 9.6788 | 13.5518 | 6.6047 | 1.40x | 0.68x | `PASS` |
+| 2 layers, both directions: 18 seq, len 16-17, H=256 | 1.023x | training | 27.5501 | 47.6320 | 23.3801 | 1.73x | 0.85x | `PASS` |
+| 1 layer, both directions: 44 seq, len 20-85, H=64 | 1.701x | inference | 2.0702 | 13.5728 | 4.0172 | 6.56x | 1.94x | `PASS` |
+| 1 layer, both directions: 44 seq, len 20-85, H=64 | 1.701x | training | 7.7335 | 78.4653 | 14.6732 | 10.15x | 1.90x | `PASS` |
+| 1 layer, both directions: 44 seq, len 20-85, H=256 | 1.701x | inference | 16.1450 | 44.0397 | 29.9626 | 2.73x | 1.86x | `PASS` |
+| 1 layer, both directions: 44 seq, len 20-85, H=256 | 1.701x | training | 53.0568 | 156.5401 | 89.9753 | 2.95x | 1.70x | `PASS` |
+| 3 layers, dropout: 44 seq, len 20-85, H=128 | 1.701x | inference | 6.2985 | 26.2670 | 11.4746 | 4.17x | 1.82x | `PASS` |
+| 3 layers, dropout: 44 seq, len 20-85, H=128 | 1.701x | training | 28.8574 | 138.7429 | 53.7543 | 4.81x | 1.86x | `PASS` |
+| 3 layers, dropout: 44 seq, len 20-85, H=256 | 1.701x | inference | 25.1513 | 56.4239 | 40.2617 | 2.24x | 1.60x | `PASS` |
+| 3 layers, dropout: 44 seq, len 20-85, H=256 | 1.701x | training | 97.7255 | 256.1751 | 169.1667 | 2.62x | 1.73x | `PASS` |
+| 2 layers, both directions, dropout: 44 seq, len 20-85, H=32 | 1.701x | inference | 2.4232 | 19.6502 | 3.6740 | 8.11x | 1.52x | `PASS` |
+| 2 layers, both directions, dropout: 44 seq, len 20-85, H=32 | 1.701x | training | 9.8042 | 110.1852 | 18.0067 | 11.24x | 1.84x | `PASS` |
+| 2 layers, both directions, dropout: 44 seq, len 20-85, H=128 | 1.701x | inference | 9.9232 | 40.6687 | 19.0965 | 4.10x | 1.92x | `PASS` |
+| 2 layers, both directions, dropout: 44 seq, len 20-85, H=128 | 1.701x | training | 46.4465 | 184.3412 | 83.3952 | 3.97x | 1.80x | `PASS` |
+| 2 layers, both directions, dropout: 44 seq, len 20-85, H=256 | 1.701x | inference | 46.7526 | 92.4466 | 66.5390 | 1.98x | 1.42x | `PASS` |
+| 2 layers, both directions, dropout: 44 seq, len 20-85, H=256 | 1.701x | training | 159.6492 | 451.9234 | 309.6516 | 2.83x | 1.94x | `PASS` |
+| 2 layers, both directions: 72 seq, len 3-95, mostly short, H=64 | 2.740x | inference | 4.3249 | 26.7820 | 11.6948 | 6.19x | 2.70x | `PASS` |
+| 2 layers, both directions: 72 seq, len 3-95, mostly short, H=64 | 2.740x | training | 16.7110 | 157.2761 | 47.2271 | 9.41x | 2.83x | `PASS` |
+| 2 layers, both directions: 72 seq, len 3-95, mostly short, H=256 | 2.740x | inference | 41.9054 | 94.6647 | 114.5171 | 2.26x | 2.73x | `PASS` |
+| 2 layers, both directions: 72 seq, len 3-95, mostly short, H=256 | 2.740x | training | 149.2908 | 453.7725 | 395.7390 | 3.04x | 2.65x | `PASS` |
+| 2 layers: 72 seq, len 3-95, mostly short, H=32 | 2.740x | inference | 1.0411 | 10.0149 | 2.4251 | 9.62x | 2.33x | `PASS` |
+| 2 layers: 72 seq, len 3-95, mostly short, H=32 | 2.740x | training | 3.6319 | 61.7367 | 8.9820 | 17.00x | 2.47x | `PASS` |
+| 2 layers: 72 seq, len 3-95, mostly short, H=128 | 2.740x | inference | 5.6328 | 24.5410 | 13.7842 | 4.36x | 2.45x | `PASS` |
+| 2 layers: 72 seq, len 3-95, mostly short, H=128 | 2.740x | training | 16.9210 | 105.0828 | 53.8506 | 6.21x | 3.18x | `PASS` |
+| 2 layers: 100 seq, len 34-78, H=64 | 1.425x | inference | 3.6598 | 17.3876 | 5.3818 | 4.75x | 1.47x | `PASS` |
+| 2 layers: 100 seq, len 34-78, H=64 | 1.425x | training | 12.0755 | 81.8884 | 18.7293 | 6.78x | 1.55x | `PASS` |
+| 2 layers: 100 seq, len 34-78, H=256 | 1.425x | inference | 31.9563 | 69.8099 | 48.6527 | 2.18x | 1.52x | `PASS` |
+| 2 layers: 100 seq, len 34-78, H=256 | 1.425x | training | 108.1272 | 652.7163 | 165.6675 | 6.04x | 1.53x | `PASS` |
+| 1 layer, both directions: 100 seq, len 34-78, H=128 | 1.425x | inference | 10.4739 | 31.6543 | 16.6834 | 3.02x | 1.59x | `PASS` |
+| 1 layer, both directions: 100 seq, len 34-78, H=128 | 1.425x | training | 38.2936 | 148.7574 | 62.9612 | 3.88x | 1.64x | `PASS` |
+
+`GATE PASSED`: 50 of 50 target rows reached 1.3x over PyTorch's packed route.
+
+Against padded PyTorch, not part of the gate: 33 of 50 rows reached 1.3x, and in 4 padding was faster than alrust. Range 0.68x to 3.18x.
+<!-- lstm-stacked:end -->
+
+#### GRU, stacked
+
+<!-- gru-stacked:begin -->
+**VERIFIED (local)** 2026-12-20 20:57, `python python/benchmarks/bench_stacked.py --update-benchmarks`. Windows-10-10.0.19045-SP0, AMD64 Family 25 Model 33 Stepping 0, AuthenticAMD, Python 3.12.10, PyTorch 2.14.1+cu126, 8 threads each, median ms per call.
+
+| Shape | Padding | Mode | `alrust` (ms) | PyTorch packed (ms) | PyTorch padded (ms) | Over packed (gate) | Over padded | Status |
+| :--- | :--- | :--- | :--- | :--- | :--- | :--- | :--- | :--- |
+| 2 layers, both directions: 28 seq, len 52-56, H=32 | 1.042x | inference | 1.0729 | 11.7188 | 11.4548 | 10.92x | 10.68x | `PASS` |
+| 2 layers, both directions: 28 seq, len 52-56, H=32 | 1.042x | training | 4.7523 | 69.0560 | 61.5572 | 14.53x | 12.95x | `PASS` |
+| 2 layers, both directions: 28 seq, len 52-56, H=64 | 1.042x | inference | 1.8079 | 13.5186 | 13.3455 | 7.48x | 7.38x | `PASS` |
+| 2 layers, both directions: 28 seq, len 52-56, H=64 | 1.042x | training | 9.8771 | 77.2652 | 63.2537 | 7.82x | 6.40x | `PASS` |
+| 2 layers, both directions: 28 seq, len 52-56, H=128 | 1.042x | inference | 4.9385 | 20.8199 | 20.1148 | 4.22x | 4.07x | `PASS` |
+| 2 layers, both directions: 28 seq, len 52-56, H=128 | 1.042x | training | 23.3178 | 101.5461 | 94.4039 | 4.35x | 4.05x | `PASS` |
+| 2 layers, both directions: 28 seq, len 52-56, H=256 | 1.042x | inference | 17.3066 | 39.2603 | 42.3134 | 2.27x | 2.44x | `PASS` |
+| 2 layers, both directions: 28 seq, len 52-56, H=256 | 1.042x | training | 78.0715 | 177.6954 | 148.4944 | 2.28x | 1.90x | `PASS` |
+| 2 layers: 28 seq, len 52-56, H=128 | 1.042x | inference | 1.8950 | 10.1256 | 9.7368 | 5.34x | 5.14x | `PASS` |
+| 2 layers: 28 seq, len 52-56, H=128 | 1.042x | training | 9.8244 | 53.6142 | 46.2540 | 5.46x | 4.71x | `PASS` |
+| 2 layers: 28 seq, len 52-56, H=256 | 1.042x | inference | 6.6660 | 19.2268 | 20.5392 | 2.88x | 3.08x | `PASS` |
+| 2 layers: 28 seq, len 52-56, H=256 | 1.042x | training | 28.7939 | 81.9273 | 70.0816 | 2.85x | 2.43x | `PASS` |
+| 1 layer, both directions: 18 seq, len 16-17, H=32 | 1.023x | inference | 0.3020 | 1.8814 | 1.7600 | 6.23x | 5.83x | `PASS` |
+| 1 layer, both directions: 18 seq, len 16-17, H=32 | 1.023x | training | 1.0449 | 9.1173 | 8.4617 | 8.73x | 8.10x | `PASS` |
+| 1 layer, both directions: 18 seq, len 16-17, H=128 | 1.023x | inference | 0.7594 | 2.6147 | 2.4686 | 3.44x | 3.25x | `PASS` |
+| 1 layer, both directions: 18 seq, len 16-17, H=128 | 1.023x | training | 2.7905 | 12.5030 | 11.2188 | 4.48x | 4.02x | `PASS` |
+| 1 layer, both directions: 18 seq, len 16-17, H=256 | 1.023x | inference | 2.1768 | 4.5990 | 4.7779 | 2.11x | 2.19x | `PASS` |
+| 1 layer, both directions: 18 seq, len 16-17, H=256 | 1.023x | training | 6.7529 | 18.6636 | 16.7674 | 2.76x | 2.48x | `PASS` |
+| 2 layers, both directions: 18 seq, len 16-17, H=64 | 1.023x | inference | 0.7828 | 3.9087 | 3.7549 | 4.99x | 4.80x | `PASS` |
+| 2 layers, both directions: 18 seq, len 16-17, H=64 | 1.023x | training | 4.0244 | 21.2135 | 17.8235 | 5.27x | 4.43x | `PASS` |
+| 2 layers, both directions: 18 seq, len 16-17, H=256 | 1.023x | inference | 5.8233 | 10.1619 | 9.3996 | 1.75x | 1.61x | `PASS` |
+| 2 layers, both directions: 18 seq, len 16-17, H=256 | 1.023x | training | 19.2890 | 40.7850 | 39.5722 | 2.11x | 2.05x | `PASS` |
+| 1 layer, both directions: 44 seq, len 20-85, H=64 | 1.701x | inference | 1.3255 | 12.6516 | 13.2932 | 9.54x | 10.03x | `PASS` |
+| 1 layer, both directions: 44 seq, len 20-85, H=64 | 1.701x | training | 5.5376 | 61.5165 | 55.2383 | 11.11x | 9.98x | `PASS` |
+| 1 layer, both directions: 44 seq, len 20-85, H=256 | 1.701x | inference | 9.8062 | 30.2007 | 46.0708 | 3.08x | 4.70x | `PASS` |
+| 1 layer, both directions: 44 seq, len 20-85, H=256 | 1.701x | training | 52.3073 | 143.1846 | 152.9247 | 2.74x | 2.92x | `PASS` |
+| 3 layers, dropout: 44 seq, len 20-85, H=128 | 1.701x | inference | 3.9261 | 24.1270 | 28.5289 | 6.15x | 7.27x | `PASS` |
+| 3 layers, dropout: 44 seq, len 20-85, H=128 | 1.701x | training | 28.2454 | 146.6371 | 158.0897 | 5.19x | 5.60x | `PASS` |
+| 3 layers, dropout: 44 seq, len 20-85, H=256 | 1.701x | inference | 16.8531 | 61.8200 | 93.0028 | 3.67x | 5.52x | `PASS` |
+| 3 layers, dropout: 44 seq, len 20-85, H=256 | 1.701x | training | 95.0330 | 291.4144 | 361.4901 | 3.07x | 3.80x | `PASS` |
+| 2 layers, both directions, dropout: 44 seq, len 20-85, H=32 | 1.701x | inference | 1.3226 | 19.6847 | 17.9398 | 14.88x | 13.56x | `PASS` |
+| 2 layers, both directions, dropout: 44 seq, len 20-85, H=32 | 1.701x | training | 7.2776 | 105.3389 | 98.4904 | 14.47x | 13.53x | `PASS` |
+| 2 layers, both directions, dropout: 44 seq, len 20-85, H=128 | 1.701x | inference | 6.6413 | 32.3655 | 42.3717 | 4.87x | 6.38x | `PASS` |
+| 2 layers, both directions, dropout: 44 seq, len 20-85, H=128 | 1.701x | training | 37.4967 | 169.5595 | 193.1056 | 4.52x | 5.15x | `PASS` |
+| 2 layers, both directions, dropout: 44 seq, len 20-85, H=256 | 1.701x | inference | 24.1458 | 59.5573 | 92.7311 | 2.47x | 3.84x | `PASS` |
+| 2 layers, both directions, dropout: 44 seq, len 20-85, H=256 | 1.701x | training | 118.8192 | 287.5674 | 358.1165 | 2.42x | 3.01x | `PASS` |
+| 2 layers, both directions: 72 seq, len 3-95, mostly short, H=64 | 2.740x | inference | 2.7090 | 24.3654 | 36.0634 | 8.99x | 13.31x | `PASS` |
+| 2 layers, both directions: 72 seq, len 3-95, mostly short, H=64 | 2.740x | training | 14.0370 | 142.7103 | 167.3751 | 10.17x | 11.92x | `PASS` |
+| 2 layers, both directions: 72 seq, len 3-95, mostly short, H=256 | 2.740x | inference | 26.9431 | 69.9830 | 148.8770 | 2.60x | 5.53x | `PASS` |
+| 2 layers, both directions: 72 seq, len 3-95, mostly short, H=256 | 2.740x | training | 117.1727 | 311.1673 | 526.6429 | 2.66x | 4.49x | `PASS` |
+| 2 layers: 72 seq, len 3-95, mostly short, H=32 | 2.740x | inference | 0.4610 | 9.6058 | 10.7580 | 20.84x | 23.34x | `PASS` |
+| 2 layers: 72 seq, len 3-95, mostly short, H=32 | 2.740x | training | 2.5334 | 60.2299 | 58.3958 | 23.77x | 23.05x | `PASS` |
+| 2 layers: 72 seq, len 3-95, mostly short, H=128 | 2.740x | inference | 2.9486 | 15.8426 | 30.5929 | 5.37x | 10.38x | `PASS` |
+| 2 layers: 72 seq, len 3-95, mostly short, H=128 | 2.740x | training | 14.2024 | 92.7980 | 120.9408 | 6.53x | 8.52x | `PASS` |
+| 2 layers: 100 seq, len 34-78, H=64 | 1.425x | inference | 1.5648 | 14.2134 | 16.4651 | 9.08x | 10.52x | `PASS` |
+| 2 layers: 100 seq, len 34-78, H=64 | 1.425x | training | 10.3831 | 73.5037 | 68.5082 | 7.08x | 6.60x | `PASS` |
+| 2 layers: 100 seq, len 34-78, H=256 | 1.425x | inference | 19.2566 | 52.3952 | 69.6276 | 2.72x | 3.62x | `PASS` |
+| 2 layers: 100 seq, len 34-78, H=256 | 1.425x | training | 84.4454 | 411.4170 | 232.6663 | 4.87x | 2.76x | `PASS` |
+| 1 layer, both directions: 100 seq, len 34-78, H=128 | 1.425x | inference | 5.4635 | 25.1990 | 35.3657 | 4.61x | 6.47x | `PASS` |
+| 1 layer, both directions: 100 seq, len 34-78, H=128 | 1.425x | training | 29.7781 | 121.7523 | 118.8195 | 4.09x | 3.99x | `PASS` |
+
+`GATE PASSED`: 50 of 50 target rows reached 1.3x over PyTorch's packed route.
+
+Against padded PyTorch, not part of the gate: 50 of 50 rows reached 1.3x, and in 0 padding was faster than alrust. Range 1.61x to 23.34x.
+<!-- gru-stacked:end -->
+
+### Dense LSTM input, inference on 1 to 4 sequences
+
+**Status, 2026-12-20: `GATE PASSED` in the second attempt**, 41 of 41 rows. The first attempt, with a hidden size up to
+512, was `NOT PASSED`; it is kept below.
+
+The margin is thinner than for packed input: median 2.0x, and the lowest row (`B=4 T=25 H=64`) reached 1.31x, so it may
+fall below 1.30x in another run. Right after a PyTorch operation the gain is 1.34x to 1.87x.
+
+The [first LSTM gate of all](#phase-2--one-layer-lstm-gate) was missed by small dense batches with H=256. The reason and the
+idea are in [RESEARCH_LOG.md](RESEARCH_LOG.md#r2-dense-lstm): the threads now share every time step of a sequence. The
+recurrence alone became 4.17x faster with 4 threads than with one, `VERIFIED (local)` 2026-12-20.
+
+**Rule** (`alrust.router.use_rust_dense_lstm`): LSTM only, no gradients, 1 to 4 sequences of equal length, hidden size 64
+to 256, `float32`, AVX2. Training, larger dense batches and the dense GRU stay in PyTorch.
+
+**Second gate**, fixed before its first run on the reference machine; one miss and it is not passed:
+
+1. 37 rows, all with new shapes, at least 1.30x faster than the fastest of `nn.LSTM` and `torch.compile`.
+2. 4 rows right after a parallel PyTorch operation must not be slower than PyTorch. Its threads keep spinning on the
+   cores for a while, and here every thread waits for the slowest one.
+
+Three rows outside the rule reached 1.55x to 1.74x (6 sequences; H=384 with one sequence). In the first attempt 8
+sequences with H=256 reached only 0.62x, so the rule stays at 4.
+
+<!-- lstm-dense:begin -->
+**VERIFIED (local)** 2026-12-20 22:01, `python python/benchmarks/bench_dense.py --update-benchmarks`. Windows-10-10.0.19045-SP0, AMD64 Family 25 Model 33 Stepping 0, AuthenticAMD, Python 3.12.10, PyTorch 2.14.1+cu126, 8 threads each, inference, median ms per call.
+
+| Shape | `alrust` (ms) | `nn.LSTM` (ms) | `torch.compile` (ms) | Speedup | Status |
+| :--- | :--- | :--- | :--- | :--- | :--- |
+| B=1 T=2 H=128 | 0.0802 | 0.1874 | 0.2212 | 2.34x | `PASS` (needs 1.3x) |
+| B=1 T=2 H=256 | 0.1356 | 0.2257 | 0.2596 | 1.66x | `PASS` (needs 1.3x) |
+| B=1 T=10 H=64 | 0.0783 | 0.1813 | 0.2043 | 2.32x | `PASS` (needs 1.3x) |
+| B=1 T=10 H=96 | 0.0980 | 0.2103 | 0.2362 | 2.15x | `PASS` (needs 1.3x) |
+| B=1 T=10 H=128 | 0.1359 | 0.2196 | 0.2458 | 1.62x | `PASS` (needs 1.3x) |
+| B=1 T=10 H=192 | 0.1407 | 0.2579 | 0.2805 | 1.83x | `PASS` (needs 1.3x) |
+| B=1 T=10 H=256 | 0.1486 | 0.3099 | 0.3438 | 2.09x | `PASS` (needs 1.3x) |
+| B=1 T=30 H=80 | 0.1473 | 0.2618 | 0.3063 | 1.78x | `PASS` (needs 1.3x) |
+| B=1 T=30 H=128 | 0.1562 | 0.3112 | 0.3306 | 1.99x | `PASS` (needs 1.3x) |
+| B=1 T=30 H=256 | 0.2374 | 0.5093 | 0.5236 | 2.15x | `PASS` (needs 1.3x) |
+| B=1 T=200 H=64 | 0.2248 | 0.6215 | 0.6796 | 2.76x | `PASS` (needs 1.3x) |
+| B=1 T=200 H=128 | 0.3598 | 1.0685 | 1.1461 | 2.97x | `PASS` (needs 1.3x) |
+| B=1 T=200 H=256 | 0.8650 | 2.1464 | 2.1152 | 2.45x | `PASS` (needs 1.3x) |
+| B=2 T=1 H=256 | 0.1357 | 0.2235 | 0.2514 | 1.65x | `PASS` (needs 1.3x) |
+| B=2 T=14 H=64 | 0.1044 | 0.2419 | 0.2661 | 2.32x | `PASS` (needs 1.3x) |
+| B=2 T=14 H=128 | 0.1528 | 0.2737 | 0.2961 | 1.79x | `PASS` (needs 1.3x) |
+| B=2 T=14 H=224 | 0.2122 | 0.4140 | 0.4577 | 1.95x | `PASS` (needs 1.3x) |
+| B=2 T=60 H=128 | 0.2364 | 0.6163 | 0.6455 | 2.61x | `PASS` (needs 1.3x) |
+| B=2 T=60 H=256 | 0.4798 | 1.1052 | 1.1326 | 2.30x | `PASS` (needs 1.3x) |
+| B=3 T=8 H=128 | 0.1459 | 0.2346 | 0.2740 | 1.61x | `PASS` (needs 1.3x) |
+| B=3 T=8 H=256 | 0.1786 | 0.3389 | 0.3670 | 1.90x | `PASS` (needs 1.3x) |
+| B=3 T=100 H=64 | 0.2512 | 0.6363 | 0.6522 | 2.53x | `PASS` (needs 1.3x) |
+| B=3 T=100 H=192 | 0.8231 | 1.3202 | 1.3430 | 1.60x | `PASS` (needs 1.3x) |
+| B=3 T=100 H=256 | 1.1160 | 1.8683 | 1.8726 | 1.67x | `PASS` (needs 1.3x) |
+| B=4 T=3 H=128 | 0.1533 | 0.2138 | 0.2436 | 1.39x | `PASS` (needs 1.3x) |
+| B=4 T=3 H=256 | 0.1488 | 0.2655 | 0.2988 | 1.78x | `PASS` (needs 1.3x) |
+| B=4 T=25 H=64 | 0.2271 | 0.2981 | 0.3337 | 1.31x | `PASS` (needs 1.3x) |
+| B=4 T=25 H=128 | 0.2066 | 0.4181 | 0.4708 | 2.02x | `PASS` (needs 1.3x) |
+| B=4 T=25 H=256 | 0.4382 | 0.6972 | 0.6956 | 1.59x | `PASS` (needs 1.3x) |
+| B=4 T=120 H=96 | 0.3449 | 0.9203 | 0.9540 | 2.67x | `PASS` (needs 1.3x) |
+| B=4 T=120 H=256 | 1.3062 | 2.3878 | 2.3673 | 1.81x | `PASS` (needs 1.3x) |
+| B=1 T=50 H=128 I=40 | 0.1578 | 0.4041 | 0.4177 | 2.56x | `PASS` (needs 1.3x) |
+| B=2 T=33 H=256 I=512 | 0.3771 | 0.8485 | 0.8891 | 2.25x | `PASS` (needs 1.3x) |
+| B=1 T=18 H=64, 2 layers, both directions | 0.3243 | 0.6883 | 0.7598 | 2.12x | `PASS` (needs 1.3x) |
+| B=1 T=18 H=256, 2 layers, both directions | 0.6806 | 1.6195 | 1.6059 | 2.36x | `PASS` (needs 1.3x) |
+| B=3 T=22 H=128, 3 layers | 0.4046 | 0.9155 | 0.8993 | 2.22x | `PASS` (needs 1.3x) |
+| B=4 T=16 H=256, both directions | 0.5478 | 0.9598 | 1.0035 | 1.75x | `PASS` (needs 1.3x) |
+| B=6 T=25 H=128 | 0.2370 | 0.4110 | 0.4143 | 1.73x | outside the rule |
+| B=6 T=25 H=256 | 0.5100 | 0.7898 | 0.8213 | 1.55x | outside the rule |
+| B=1 T=30 H=384 | 0.4989 | 0.8733 | 0.8674 | 1.74x | outside the rule |
+| B=1 T=10 H=128, right after a PyTorch op | 0.1836 | 0.2458 | — | 1.34x | `PASS` (needs 1.0x) |
+| B=1 T=30 H=256, right after a PyTorch op | 0.2818 | 0.5257 | — | 1.87x | `PASS` (needs 1.0x) |
+| B=2 T=14 H=128, right after a PyTorch op | 0.1750 | 0.2518 | — | 1.44x | `PASS` (needs 1.0x) |
+| B=4 T=25 H=256, right after a PyTorch op | 0.4707 | 0.6715 | — | 1.43x | `PASS` (needs 1.0x) |
+
+`GATE PASSED`: 41 of 41 rows reached what they need.
+<!-- lstm-dense:end -->
+
+#### First attempt, hidden size up to 512
+
+Same two conditions, 33 and 3 rows, and a rule that went up to H=512. The three misses have H=384 or 512 and 3 or 4
+sequences: there the weights of one thread (576 KB and 1 MB) no longer fit into its 512 KB L2 cache, while PyTorch becomes
+more efficient. The rule was narrowed to H=256 (256 KB per thread) after seeing this table. Calls between about 1 and 4
+million multiply-adds, such as `B=1 T=24 H=128` here, ran on one thread; since then they are split as well.
+
+**VERIFIED (local)** 2026-12-20 20:50, `python python/benchmarks/bench_dense.py --update-benchmarks`. Windows-10-10.0.19045-SP0, AMD64 Family 25 Model 33 Stepping 0, AuthenticAMD, Python 3.12.10, PyTorch 2.14.1+cu126, 8 threads each, inference, median ms per call.
+
+| Shape | `alrust` (ms) | `nn.LSTM` (ms) | `torch.compile` (ms) | Speedup | Status |
+| :--- | :--- | :--- | :--- | :--- | :--- |
+| B=1 T=1 H=96 | 0.0678 | 0.1959 | 0.2421 | 2.89x | `PASS` (needs 1.3x) |
+| B=1 T=1 H=200 | 0.1070 | 0.2849 | 0.3095 | 2.66x | `PASS` (needs 1.3x) |
+| B=1 T=1 H=320 | 0.1099 | 0.2771 | 0.3028 | 2.52x | `PASS` (needs 1.3x) |
+| B=1 T=1 H=512 | 0.1934 | 0.4976 | 0.5153 | 2.57x | `PASS` (needs 1.3x) |
+| B=1 T=6 H=128 | 0.0994 | 0.2384 | 0.2551 | 2.40x | `PASS` (needs 1.3x) |
+| B=1 T=6 H=256 | 0.2238 | 0.3210 | 0.3466 | 1.43x | `PASS` (needs 1.3x) |
+| B=1 T=6 H=512 | 0.2501 | 0.6194 | 0.6689 | 2.48x | `PASS` (needs 1.3x) |
+| B=1 T=24 H=64 | 0.1009 | 0.2388 | 0.2865 | 2.37x | `PASS` (needs 1.3x) |
+| B=1 T=24 H=128 | 0.2424 | 0.3179 | 0.3529 | 1.31x | `PASS` (needs 1.3x) |
+| B=1 T=24 H=256 | 0.2435 | 0.5035 | 0.5203 | 2.07x | `PASS` (needs 1.3x) |
+| B=1 T=24 H=384 | 0.3989 | 0.7561 | 0.7931 | 1.90x | `PASS` (needs 1.3x) |
+| B=1 T=24 H=512 | 0.6875 | 1.3025 | 1.2142 | 1.77x | `PASS` (needs 1.3x) |
+| B=1 T=150 H=64 | 0.1999 | 0.5505 | 0.6355 | 2.75x | `PASS` (needs 1.3x) |
+| B=1 T=150 H=128 | 0.3444 | 0.9210 | 1.0426 | 2.67x | `PASS` (needs 1.3x) |
+| B=1 T=150 H=256 | 0.9521 | 1.9133 | 1.9559 | 2.01x | `PASS` (needs 1.3x) |
+| B=1 T=150 H=512 | 3.8059 | 5.4474 | 5.5598 | 1.43x | `PASS` (needs 1.3x) |
+| B=2 T=20 H=128 | 0.1763 | 0.3876 | 0.4026 | 2.20x | `PASS` (needs 1.3x) |
+| B=2 T=20 H=256 | 0.2915 | 0.5968 | 0.6395 | 2.05x | `PASS` (needs 1.3x) |
+| B=2 T=20 H=512 | 0.7712 | 1.3116 | 1.3242 | 1.70x | `PASS` (needs 1.3x) |
+| B=3 T=45 H=64 | 0.1835 | 0.4310 | 0.4824 | 2.35x | `PASS` (needs 1.3x) |
+| B=3 T=45 H=256 | 0.7248 | 1.0898 | 1.1608 | 1.50x | `PASS` (needs 1.3x) |
+| B=3 T=45 H=384 | 1.3858 | 1.8179 | 1.7797 | 1.28x | `BELOW GATE` (needs 1.3x) |
+| B=4 T=12 H=128 | 0.1920 | 0.3107 | 0.3693 | 1.62x | `PASS` (needs 1.3x) |
+| B=4 T=12 H=256 | 0.3186 | 0.5177 | 0.5327 | 1.63x | `PASS` (needs 1.3x) |
+| B=4 T=12 H=512 | 0.8087 | 1.0903 | 1.0324 | 1.28x | `BELOW GATE` (needs 1.3x) |
+| B=4 T=80 H=64 | 0.2903 | 0.6407 | 0.6821 | 2.21x | `PASS` (needs 1.3x) |
+| B=4 T=80 H=128 | 0.5037 | 0.8482 | 0.8892 | 1.68x | `PASS` (needs 1.3x) |
+| B=4 T=80 H=256 | 1.2003 | 1.9827 | 2.0332 | 1.65x | `PASS` (needs 1.3x) |
+| B=4 T=80 H=512 | 4.7699 | 5.5707 | 5.3382 | 1.12x | `BELOW GATE` (needs 1.3x) |
+| B=1 T=36 H=256 I=80 | 0.2906 | 0.6651 | 0.6699 | 2.29x | `PASS` (needs 1.3x) |
+| B=1 T=40 H=128, 2 layers, both directions | 0.8381 | 1.9312 | 1.5566 | 1.86x | `PASS` (needs 1.3x) |
+| B=1 T=40 H=256, 2 layers, both directions | 1.4532 | 2.9769 | 2.8051 | 1.93x | `PASS` (needs 1.3x) |
+| B=2 T=28 H=256, 3 layers | 1.1636 | 1.9048 | 1.9675 | 1.64x | `PASS` (needs 1.3x) |
+| B=8 T=24 H=128 | 0.4323 | 0.5447 | 0.5555 | 1.26x | outside the rule |
+| B=8 T=24 H=256 | 1.5927 | 0.9864 | 1.0478 | 0.62x | outside the rule |
+| B=1 T=24 H=128, right after a PyTorch op | 0.2607 | 0.3731 | — | 1.43x | `PASS` (needs 1.0x) |
+| B=1 T=24 H=256, right after a PyTorch op | 0.3104 | 0.5489 | — | 1.77x | `PASS` (needs 1.0x) |
+| B=4 T=12 H=256, right after a PyTorch op | 0.3236 | 0.4688 | — | 1.45x | `PASS` (needs 1.0x) |
+
+`GATE NOT PASSED`: 33 of 36 rows reached what they need.
+- B=3 T=45 H=384: 1.28x
+- B=4 T=12 H=512: 1.28x
+- B=4 T=80 H=512: 1.12x
+
+### Earlier gate, against padding
+
+History, measured on 2026-12-20 with an earlier version of `bench_gated.py`. Target: at least 1.30x against the
+fastest of packed, padded and compiled PyTorch in 32 rows per model, for batches of at least 16 sequences where
+padding would add half or more (1.7 times the size above H=128).
+
+| Model | Gate | Decision that day |
+| :--- | :--- | :--- |
+| LSTM | `GATE NOT PASSED`, 31 of 32. The miss: 16 sequences of length 5 to 50, H=256, inference, 1.25x | H above 128 went to PyTorch. The 22 rows up to H=128 all passed |
+| GRU | `GATE PASSED`, 32 of 32 | Adopted as tested |
+
+#### LSTM, against padding
+
+<!-- lstm-variable:begin -->
+**VERIFIED (local)** 2026-12-20 15:12, `python python/benchmarks/bench_gated.py --update-benchmarks`. Windows-10-10.0.19045-SP0, AMD64 Family 25 Model 33 Stepping 0, AuthenticAMD, Python 3.12.10, PyTorch 2.14.1+cu126, 8 threads each, median ms per call.
+
+| Shape | Padding | Mode | `alrust` (ms) | PyTorch packed (ms) | PyTorch padded (ms) | padded + `torch.compile` (ms) | Speedup | Status |
+| :--- | :--- | :--- | :--- | :--- | :--- | :--- | :--- | :--- |
+| 32 seq, len 32-96, H=32 | 1.50x | inference | 0.5477 | 5.4911 | 0.8140 | 0.8776 | 1.49x | `PASS` |
+| 32 seq, len 32-96, H=32 | 1.50x | training | 1.7471 | 32.8160 | 3.0921 | 3.1463 | 1.77x | `PASS` |
+| 32 seq, len 32-96, H=64 | 1.50x | inference | 0.9941 | 6.6310 | 1.4046 | 1.4294 | 1.41x | `PASS` |
+| 32 seq, len 32-96, H=64 | 1.50x | training | 2.9644 | 36.8199 | 5.1408 | 5.3536 | 1.73x | `PASS` |
+| 32 seq, len 32-96, H=128 | 1.50x | inference | 2.2581 | 9.8847 | 3.3169 | 3.3326 | 1.47x | `PASS` |
+| 32 seq, len 32-96, H=128 | 1.50x | training | 8.1895 | 51.9324 | 12.1685 | 12.1489 | 1.48x | `PASS` |
+| 16 seq, len 5-50, H=32 | 1.82x | inference | 0.2215 | 2.3743 | 0.4579 | 0.4538 | 2.05x | `PASS` |
+| 16 seq, len 5-50, H=32 | 1.82x | training | 0.7270 | 15.9265 | 1.3728 | 1.3988 | 1.89x | `PASS` |
+| 16 seq, len 5-50, H=64 | 1.82x | inference | 0.2942 | 2.4830 | 0.5601 | 0.6139 | 1.90x | `PASS` |
+| 16 seq, len 5-50, H=64 | 1.82x | training | 0.9303 | 17.0743 | 2.3553 | 2.4255 | 2.53x | `PASS` |
+| 16 seq, len 5-50, H=128 | 1.82x | inference | 0.6799 | 4.8699 | 1.2071 | 1.2008 | 1.77x | `PASS` |
+| 16 seq, len 5-50, H=128 | 1.82x | training | 1.9336 | 20.9261 | 3.8416 | 3.6816 | 1.90x | `PASS` |
+| 16 seq, len 5-50, H=256 | 1.82x | inference | 2.3157 | 5.9034 | 2.8965 | 2.9047 | 1.25x | `BELOW GATE` |
+| 16 seq, len 5-50, H=256 | 1.82x | training | 6.7173 | 26.2070 | 10.0098 | 9.8632 | 1.47x | `PASS` |
+| 64 seq, len 3-60, mostly short, H=64 | 2.71x | inference | 0.7261 | 4.5186 | 1.4634 | 1.5509 | 2.02x | `PASS` |
+| 64 seq, len 3-60, mostly short, H=64 | 2.71x | training | 2.2081 | 23.8836 | 5.2657 | 5.3112 | 2.38x | `PASS` |
+| 64 seq, len 3-60, mostly short, H=128 | 2.71x | inference | 1.5648 | 6.8923 | 4.0124 | 3.9643 | 2.53x | `PASS` |
+| 64 seq, len 3-60, mostly short, H=128 | 2.71x | training | 5.2042 | 30.5074 | 13.7504 | 13.3693 | 2.57x | `PASS` |
+| 64 seq, len 3-60, mostly short, H=256 | 2.71x | inference | 5.6115 | 14.6281 | 12.7463 | 12.6661 | 2.26x | `PASS` |
+| 64 seq, len 3-60, mostly short, H=256 | 2.71x | training | 17.4015 | 52.3053 | 46.0631 | 47.0732 | 2.65x | `PASS` |
+| 128 seq, len 1-200, H=64 | 1.99x | inference | 4.8315 | 23.6985 | 8.8769 | 8.8914 | 1.84x | `PASS` |
+| 128 seq, len 1-200, H=64 | 1.99x | training | 17.1302 | 201.3943 | 36.8541 | 37.7485 | 2.15x | `PASS` |
+| 128 seq, len 1-200, H=256 | 1.99x | inference | 39.2798 | 90.1461 | 81.2084 | 79.4663 | 2.02x | `PASS` |
+| 128 seq, len 1-200, H=256 | 1.99x | training | 112.2293 | 2382.6152 | 261.8101 | 257.8837 | 2.30x | `PASS` |
+| 24 seq, 4 of 96 and 20 of 12, H=128 | 3.69x | inference | 1.2880 | 6.1553 | 2.4784 | 2.5254 | 1.92x | `PASS` |
+| 24 seq, 4 of 96 and 20 of 12, H=128 | 3.69x | training | 3.5424 | 30.0609 | 8.2315 | 8.2292 | 2.32x | `PASS` |
+| 24 seq, 4 of 96 and 20 of 12, H=256 | 3.69x | inference | 4.0296 | 8.8924 | 7.5108 | 7.4576 | 1.85x | `PASS` |
+| 24 seq, 4 of 96 and 20 of 12, H=256 | 3.69x | training | 10.7922 | 43.4183 | 25.8482 | 27.2150 | 2.40x | `PASS` |
+| 32 seq, len 13-80, H=256 | 1.72x | inference | 5.6279 | 12.9005 | 8.2479 | 8.1920 | 1.46x | `PASS` |
+| 32 seq, len 13-80, H=256 | 1.72x | training | 18.4949 | 55.4394 | 30.3526 | 30.1180 | 1.63x | `PASS` |
+| 32 seq, len 10-80, I=300, H=128 | 1.78x | inference | 2.3814 | 8.8314 | 3.8634 | 3.9120 | 1.62x | `PASS` |
+| 32 seq, len 10-80, I=300, H=128 | 1.78x | training | 6.8535 | 38.3492 | 13.4976 | 13.4238 | 1.96x | `PASS` |
+| 64 seq, len 3-60, mostly short, H=128, packing included | 2.71x | inference | 1.8392 | 6.7591 | 3.8362 | — | 2.09x | information |
+| 32 seq, len 58-64, H=128, outside the rule, Rust forced | 1.05x | inference | 1.8713 | 7.7027 | 2.2583 | — | 1.21x | information |
+
+`GATE NOT PASSED`: 31 of 32 target rows reached 1.3x.
+- 16 seq, len 5-50, H=256, inference: 1.25x
+<!-- lstm-variable:end -->
+
+#### GRU, against padding
+
+<!-- gru-variable:begin -->
+**VERIFIED (local)** 2026-12-20 15:14, `python python/benchmarks/bench_gated.py --update-benchmarks`. Windows-10-10.0.19045-SP0, AMD64 Family 25 Model 33 Stepping 0, AuthenticAMD, Python 3.12.10, PyTorch 2.14.1+cu126, 8 threads each, median ms per call.
+
+| Shape | Padding | Mode | `alrust` (ms) | PyTorch packed (ms) | PyTorch padded (ms) | padded + `torch.compile` (ms) | Speedup | Status |
+| :--- | :--- | :--- | :--- | :--- | :--- | :--- | :--- | :--- |
+| 32 seq, len 32-96, H=32 | 1.50x | inference | 0.2684 | 4.6315 | 4.7592 | 4.5454 | 16.93x | `PASS` |
+| 32 seq, len 32-96, H=32 | 1.50x | training | 1.2156 | 25.9611 | 23.6437 | 23.4261 | 19.27x | `PASS` |
+| 32 seq, len 32-96, H=64 | 1.50x | inference | 0.5047 | 5.2402 | 5.4718 | 6.0573 | 10.38x | `PASS` |
+| 32 seq, len 32-96, H=64 | 1.50x | training | 2.5099 | 33.7412 | 29.0779 | 28.2850 | 11.27x | `PASS` |
+| 32 seq, len 32-96, H=128 | 1.50x | inference | 1.4317 | 7.8903 | 9.4155 | 9.0883 | 5.51x | `PASS` |
+| 32 seq, len 32-96, H=128 | 1.50x | training | 6.4535 | 42.4067 | 37.6060 | 38.4949 | 5.83x | `PASS` |
+| 16 seq, len 5-50, H=32 | 1.82x | inference | 0.1802 | 2.2072 | 2.1724 | 2.1618 | 12.00x | `PASS` |
+| 16 seq, len 5-50, H=32 | 1.82x | training | 0.6286 | 14.3350 | 11.8405 | 12.8784 | 18.84x | `PASS` |
+| 16 seq, len 5-50, H=64 | 1.82x | inference | 0.2492 | 2.4984 | 2.7388 | 2.6943 | 10.02x | `PASS` |
+| 16 seq, len 5-50, H=64 | 1.82x | training | 0.8999 | 16.2897 | 14.5651 | 15.4305 | 16.19x | `PASS` |
+| 16 seq, len 5-50, H=128 | 1.82x | inference | 0.4257 | 3.0033 | 3.1476 | 3.2399 | 7.05x | `PASS` |
+| 16 seq, len 5-50, H=128 | 1.82x | training | 1.6250 | 17.2967 | 15.7302 | 15.2761 | 9.40x | `PASS` |
+| 16 seq, len 5-50, H=256 | 1.82x | inference | 1.2282 | 4.6263 | 5.5745 | 6.0832 | 3.77x | `PASS` |
+| 16 seq, len 5-50, H=256 | 1.82x | training | 4.5232 | 22.2905 | 22.6687 | 22.3556 | 4.93x | `PASS` |
+| 64 seq, len 3-60, mostly short, H=64 | 2.71x | inference | 0.3567 | 3.6771 | 4.9286 | 4.8108 | 10.31x | `PASS` |
+| 64 seq, len 3-60, mostly short, H=64 | 2.71x | training | 1.8679 | 21.8659 | 23.9895 | 23.1631 | 11.71x | `PASS` |
+| 64 seq, len 3-60, mostly short, H=128 | 2.71x | inference | 0.9467 | 5.1537 | 7.7873 | 7.9458 | 5.44x | `PASS` |
+| 64 seq, len 3-60, mostly short, H=128 | 2.71x | training | 4.3206 | 24.7980 | 33.1101 | 30.5499 | 5.74x | `PASS` |
+| 64 seq, len 3-60, mostly short, H=256 | 2.71x | inference | 3.1807 | 8.7953 | 17.9154 | 17.8665 | 2.77x | `PASS` |
+| 64 seq, len 3-60, mostly short, H=256 | 2.71x | training | 13.4476 | 39.7728 | 62.6494 | 60.4838 | 2.96x | `PASS` |
+| 128 seq, len 1-200, H=64 | 1.99x | inference | 1.8119 | 18.1016 | 26.8126 | 27.2210 | 9.99x | `PASS` |
+| 128 seq, len 1-200, H=64 | 1.99x | training | 11.6438 | 118.5700 | 100.3898 | 103.0583 | 8.62x | `PASS` |
+| 128 seq, len 1-200, H=256 | 1.99x | inference | 23.4790 | 65.7378 | 124.6551 | 124.3544 | 2.80x | `PASS` |
+| 128 seq, len 1-200, H=256 | 1.99x | training | 93.1678 | 1792.8767 | 436.8828 | 395.3371 | 4.24x | `PASS` |
+| 24 seq, 4 of 96 and 20 of 12, H=128 | 3.69x | inference | 1.0963 | 5.8787 | 8.1586 | 8.8246 | 5.36x | `PASS` |
+| 24 seq, 4 of 96 and 20 of 12, H=128 | 3.69x | training | 2.8302 | 35.4365 | 39.3733 | 39.5506 | 12.52x | `PASS` |
+| 24 seq, 4 of 96 and 20 of 12, H=256 | 3.69x | inference | 3.6611 | 8.2349 | 15.2779 | 15.4066 | 2.25x | `PASS` |
+| 24 seq, 4 of 96 and 20 of 12, H=256 | 3.69x | training | 10.1879 | 46.2786 | 56.6260 | 58.6777 | 4.54x | `PASS` |
+| 32 seq, len 13-80, H=256 | 1.72x | inference | 4.8507 | 13.3725 | 16.8187 | 18.0078 | 2.76x | `PASS` |
+| 32 seq, len 13-80, H=256 | 1.72x | training | 16.6118 | 53.3984 | 67.5839 | 66.5577 | 3.21x | `PASS` |
+| 32 seq, len 10-80, I=300, H=128 | 1.78x | inference | 1.9898 | 7.8953 | 9.6620 | 10.2194 | 3.97x | `PASS` |
+| 32 seq, len 10-80, I=300, H=128 | 1.78x | training | 6.9046 | 39.3472 | 39.0636 | 38.1326 | 5.52x | `PASS` |
+| 64 seq, len 3-60, mostly short, H=128, packing included | 2.71x | inference | 1.3391 | 6.2251 | 9.0297 | — | 4.65x | information |
+| 32 seq, len 58-64, H=128, outside the rule, Rust forced | 1.05x | inference | 1.0951 | 6.0218 | 6.0859 | — | 5.50x | information |
+
+`GATE PASSED`: 32 of 32 target rows reached 1.3x.
+<!-- gru-variable:end -->
+
+---
+
+## Phase 2 — one-layer LSTM gate
+
+Rule, fixed before the first measurement: the targets are variable-length input and small batches, hidden
+sizes 64 to 256, inference and training. **Every** target row must reach 1.30x against the fastest PyTorch
+variant that ran. If one misses, the gate is not passed and nothing is built on top of the LSTM.
+
+**Decision, 2026-12-19: `STATUS: FAILED / NOT ADOPTED`** for all shapes together; see above for what came of the
+variable-length part. 26 of 30 target rows passed. All 12 variable-length
+rows passed; the four misses are small dense batches with H=256. Two passing rows are too close to the
+limit to rely on (1.30x: `B=1 T=32 H=128` and `B=4 T=32 H=256`, training). Both libraries got their input
+ready-made, packed for alrust and padded for PyTorch, so the cost of packing is in neither number.
+
+<!-- phase2-lstm:begin -->
+**VERIFIED (local)** 2026-12-19 01:33, `python python/benchmarks/bench_phase2_lstm.py --update-benchmarks`. Windows-10-10.0.19045-SP0, AMD64 Family 25 Model 33 Stepping 0, AuthenticAMD, Python 3.12.10, PyTorch 2.14.1+cu126, 8 threads each, median ms per call.
+
+| Group | Shape | Mode | `alrust` (ms) | PyTorch eager (ms) | `torch.compile` (ms) | Speedup | Status |
+| :--- | :--- | :--- | :--- | :--- | :--- | :--- | :--- |
+| variable length | 32 sequences, len 10-64, H=64 | inference | 0.6253 | 0.9578 (padded) | 4.2140 | 1.53x | `PASS` |
+| variable length | 32 sequences, len 10-64, H=64 | training | 1.9807 | 3.2844 (padded) | 20.6730 | 1.66x | `PASS` |
+| variable length | 32 sequences, len 10-64, H=128 | inference | 1.3937 | 2.2431 (padded) | 5.7750 | 1.61x | `PASS` |
+| variable length | 32 sequences, len 10-64, H=128 | training | 4.4499 | 7.4423 (padded) | 29.0468 | 1.67x | `PASS` |
+| variable length | 32 sequences, len 10-64, H=256 | inference | 4.3596 | 6.6259 (padded) | 10.1407 | 1.52x | `PASS` |
+| variable length | 32 sequences, len 10-64, H=256 | training | 14.2757 | 25.5182 (padded) | 44.6763 | 1.79x | `PASS` |
+| variable length | 16 sequences, len 8 and one 128, H=64 | inference | 0.2846 | 1.1517 (padded) | 3.6515 | 4.05x | `PASS` |
+| variable length | 16 sequences, len 8 and one 128, H=64 | training | 0.8818 | 4.7895 (padded) | 27.5344 | 5.43x | `PASS` |
+| variable length | 16 sequences, len 8 and one 128, H=128 | inference | 0.6517 | 2.4101 (padded) | 5.5481 | 3.70x | `PASS` |
+| variable length | 16 sequences, len 8 and one 128, H=128 | training | 1.6101 | 8.5688 (padded) | 35.3587 | 5.32x | `PASS` |
+| variable length | 256 sequences, len 1-20, H=64 | inference | 0.5890 | 1.7551 (padded) | 2.9719 | 2.98x | `PASS` |
+| variable length | 256 sequences, len 1-20, H=64 | training | 2.8246 | 5.8196 (padded) | 12.0743 | 2.06x | `PASS` |
+| small batch | B=1 T=1 H=64 | inference | 0.0474 | 0.1504 | 0.1946 | 3.18x | `PASS` |
+| small batch | B=1 T=1 H=64 | training | 0.3574 | 0.4920 | 0.5393 | 1.38x | `PASS` |
+| small batch | B=1 T=1 H=128 | inference | 0.0545 | 0.1751 | 0.1937 | 3.21x | `PASS` |
+| small batch | B=1 T=1 H=128 | training | 0.3943 | 0.5820 | 0.6196 | 1.48x | `PASS` |
+| small batch | B=1 T=1 H=256 | inference | 0.0764 | 0.2093 | 0.2309 | 2.74x | `PASS` |
+| small batch | B=1 T=1 H=256 | training | 0.8073 | 0.9880 | 0.9427 | 1.17x | `BELOW GATE` |
+| small batch | B=1 T=32 H=64 | inference | 0.0967 | 0.2488 | 0.2724 | 2.57x | `PASS` |
+| small batch | B=1 T=32 H=64 | training | 0.4528 | 0.6976 | 0.7259 | 1.54x | `PASS` |
+| small batch | B=1 T=32 H=128 | inference | 0.2239 | 0.3206 | 0.3254 | 1.43x | `PASS` |
+| small batch | B=1 T=32 H=128 | training | 0.7272 | 0.9471 | 0.9621 | 1.30x | `PASS` |
+| small batch | B=1 T=32 H=256 | inference | 0.5994 | 0.5007 | 0.5336 | 0.84x | `BELOW GATE` |
+| small batch | B=1 T=32 H=256 | training | 1.5430 | 1.6643 | 1.7613 | 1.08x | `BELOW GATE` |
+| small batch | B=4 T=32 H=64 | inference | 0.1863 | 0.3414 | 0.3543 | 1.83x | `PASS` |
+| small batch | B=4 T=32 H=64 | training | 0.6473 | 1.0076 | 0.9555 | 1.48x | `PASS` |
+| small batch | B=4 T=32 H=128 | inference | 0.2717 | 0.4209 | 0.4603 | 1.55x | `PASS` |
+| small batch | B=4 T=32 H=128 | training | 0.8919 | 1.4076 | 1.4439 | 1.58x | `PASS` |
+| small batch | B=4 T=32 H=256 | inference | 0.7188 | 0.7604 | 0.7732 | 1.06x | `BELOW GATE` |
+| small batch | B=4 T=32 H=256 | training | 1.9428 | 2.5344 | 2.5818 | 1.30x | `PASS` |
+| large dense | B=32 T=64 H=128 | inference | 1.7670 | 2.2557 | 2.2821 | 1.28x | `BELOW GATE` (information only) |
+| large dense | B=32 T=64 H=128 | training | 6.5964 | 7.3620 | 7.3878 | 1.12x | `BELOW GATE` (information only) |
+| large dense | B=64 T=64 H=256 | inference | 11.3166 | 12.8587 | 13.0533 | 1.14x | `BELOW GATE` (information only) |
+| large dense | B=64 T=64 H=256 | training | 38.5004 | 44.1411 | 43.9391 | 1.14x | `BELOW GATE` (information only) |
+
+`GATE NOT PASSED`: 26 of 30 target rows reached 1.3x.
+- B=1 T=1 H=256, training: 1.17x
+- B=1 T=32 H=256, inference: 0.84x
+- B=1 T=32 H=256, training: 1.08x
+- B=4 T=32 H=256, inference: 1.06x
+<!-- phase2-lstm:end -->
+
+---
+
+## Phase 1 — v1 CPU Results
+
+<!-- phase1-cpu:begin -->
+**VERIFIED (local)** 2026-12-20 21:11, `python python/benchmarks/bench_phase1_cpu.py --update-benchmarks`. Windows-10-10.0.19045-SP0, AMD64 Family 25 Model 33 Stepping 0, AuthenticAMD, Python 3.12.10, PyTorch 2.14.1+cu126, 8 threads each, median ms per call.
+
+| Module | Regime / Shape | `alrust` (ms) | PyTorch Eager (ms) | `torch.compile` (ms) | Speedup vs Best PyTorch | Status |
+| :--- | :--- | :--- | :--- | :--- | :--- | :--- |
+| RNN | streaming B=1 T=1 H=64, inference | 0.0274 | 0.0575 (nn.RNN) | 0.0792 | 2.10x | `VERIFIED-PASS` |
+| RNN | low latency B=1 T=32 H=64, inference | 0.0383 | 0.3735 (nn.RNN) | 0.4273 | 9.76x | `VERIFIED-PASS` |
+| RNN | low latency B=1 T=32 H=256, inference | 0.2138 | 0.6623 (nn.RNN) | 0.6917 | 3.10x | `VERIFIED-PASS` |
+| RNN | small batch B=4 T=32 H=128, inference | 0.1600 | 0.6082 (nn.RNN) | 0.6454 | 3.80x | `VERIFIED-PASS` |
+| RNN | ragged B=16 len 128,8x15 H=64, inference | 0.1118 | 1.6258 (nn.RNN packed) | — | 14.54x | `VERIFIED-PASS (eager only)` |
+| RNN | ragged B=16 len 128,8x15 H=64, training step | 0.5020 | 12.8378 (nn.RNN packed) | — | 25.57x | `VERIFIED-PASS (eager only)` |
+| RNN | ragged B=32 len 10-128 H=128, inference | 0.5938 | 3.9495 (nn.RNN packed) | — | 6.65x | `VERIFIED-PASS (eager only)` |
+| RNN | ragged B=32 len 10-128 H=128, training step | 2.3351 | 17.0599 (nn.RNN padded) | — | 7.31x | `VERIFIED-PASS (eager only)` |
+| RNN | dense B=32 T=64 I=128 H=128, forward (grad on) | 0.5429 | 3.1475 (nn.RNN) | 3.0518 | 5.62x | `VERIFIED-PASS` |
+| RNN | dense B=32 T=64 I=128 H=128, backward | 1.2324 | 6.1165 (nn.RNN) | — | 4.96x | `VERIFIED-PASS (eager only)` |
+| RNN | dense B=32 T=64 I=128 H=128, training step | 2.0924 | 8.8748 (nn.RNN) | — | 4.24x | `VERIFIED-PASS (eager only)` |
+| RNN | dense B=64 T=64 I=256 H=256, forward (grad on) | 2.4976 | 6.7074 (nn.RNN) | 6.9435 | 2.69x | `VERIFIED-PASS` |
+| RNN | dense B=64 T=64 I=256 H=256, backward | 6.6637 | 12.1182 (nn.RNN) | — | 1.82x | `VERIFIED-PASS (eager only)` |
+| RNN | dense B=64 T=64 I=256 H=256, training step | 10.4578 | 19.1851 (nn.RNN) | — | 1.83x | `VERIFIED-PASS (eager only)` |
+| RNN | dense B=16 T=32 H=128, inference, 1 threads | 0.4547 | 0.9641 (nn.RNN) | 0.9862 | 2.12x | `VERIFIED-PASS` |
+| RNN | dense B=16 T=32 H=128, inference, 4 threads | 0.1982 | 0.7867 (nn.RNN) | 0.8426 | 3.97x | `VERIFIED-PASS` |
+| RNN | dense B=16 T=32 H=128, inference, 8 threads | 0.2107 | 0.8633 (nn.RNN) | 0.8869 | 4.10x | `VERIFIED-PASS` |
+| SiLU | 64 elements, inference | 0.0032 | 0.0021 (F) | 0.0299 | 0.64x | `VERIFIED-FAIL/SLOWER` |
+| SiLU | 4096 elements, inference | 0.0052 | 0.0065 (F) | 0.0392 | 1.24x | `VERIFIED-FAIL/SLOWER` |
+| SiLU | 4096 elements, forward + backward | 0.1028 | 0.0602 (F) | — | 0.59x | `VERIFIED-FAIL/SLOWER (eager only)` |
+| SiLU | 16384 elements, inference | 0.0107 | 0.0193 (F) | 0.0446 | 1.81x | `VERIFIED-PASS` |
+| SiLU | 65536 elements, inference | 0.0357 | 0.0504 (F) | 0.0648 | 1.41x | `VERIFIED-PASS` |
+| SiLU | 65536 elements, forward + backward | 0.1926 | 0.1941 (F) | — | 1.01x | `VERIFIED-FAIL/SLOWER (eager only)` |
+| SiLU | 262144 elements, inference | 0.0527 | 0.0649 (F) | 0.1143 | 1.23x | `VERIFIED-FAIL/SLOWER` |
+| SiLU | 1048576 elements, inference | 0.1112 | 0.2417 (F) | 0.2894 | 2.17x | `VERIFIED-PASS` |
+| SiLU | 1048576 elements, forward + backward | 0.3485 | 0.6007 (F) | — | 1.72x | `VERIFIED-PASS (eager only)` |
+| GELU tanh | 64 elements, inference | 0.0034 | 0.0023 (F) | 0.0300 | 0.68x | `VERIFIED-FAIL/SLOWER` |
+| GELU tanh | 4096 elements, inference | 0.0082 | 0.0185 (F) | 0.0392 | 2.26x | `VERIFIED-PASS` |
+| GELU tanh | 4096 elements, forward + backward | 0.1102 | 0.0847 (F) | — | 0.77x | `VERIFIED-FAIL/SLOWER (eager only)` |
+| GELU tanh | 16384 elements, inference | 0.0225 | 0.0672 (F) | 0.0496 | 2.20x | `VERIFIED-PASS` |
+| GELU tanh | 65536 elements, inference | 0.0507 | 0.0525 (F) | 0.0919 | 1.04x | `VERIFIED-FAIL/SLOWER` |
+| GELU tanh | 65536 elements, forward + backward | 0.2246 | 0.2760 (F) | — | 1.23x | `VERIFIED-FAIL/SLOWER (eager only)` |
+| GELU tanh | 262144 elements, inference | 0.0782 | 0.1935 (F) | 0.2247 | 2.47x | `VERIFIED-PASS` |
+| GELU tanh | 1048576 elements, inference | 0.2077 | 0.7545 (F) | 0.7330 | 3.53x | `VERIFIED-PASS` |
+| GELU tanh | 1048576 elements, forward + backward | 0.5750 | 1.5778 (F) | — | 2.74x | `VERIFIED-PASS (eager only)` |
+| GELU | 64 elements, inference | 0.0033 | 0.0232 (F) | 0.0348 | 6.96x | `VERIFIED-PASS` |
+| GELU | 4096 elements, inference | 0.0066 | 0.0210 (F) | 0.0457 | 3.20x | `VERIFIED-PASS` |
+| GELU | 4096 elements, forward + backward | 0.1087 | 0.1425 (F) | — | 1.31x | `VERIFIED-PASS (eager only)` |
+| GELU | 16384 elements, inference | 0.0155 | 0.0208 (F) | 0.0494 | 1.34x | `VERIFIED-PASS` |
+| GELU | 65536 elements, inference | 0.0429 | 0.0314 (F) | 0.0700 | 0.73x | `VERIFIED-FAIL/SLOWER` |
+| GELU | 65536 elements, forward + backward | 0.2064 | 0.1689 (F) | — | 0.82x | `VERIFIED-FAIL/SLOWER (eager only)` |
+| GELU | 262144 elements, inference | 0.0639 | 0.0710 (F) | 0.1333 | 1.11x | `VERIFIED-FAIL/SLOWER` |
+| GELU | 1048576 elements, inference | 0.1566 | 0.2102 (F) | 0.3819 | 1.34x | `VERIFIED-PASS` |
+| GELU | 1048576 elements, forward + backward | 0.4611 | 0.6061 (F) | — | 1.31x | `VERIFIED-PASS (eager only)` |
+| Mish | 64 elements, inference | 0.0033 | 0.0027 (F) | 0.0295 | 0.80x | `VERIFIED-FAIL/SLOWER` |
+| Mish | 4096 elements, inference | 0.0055 | 0.0378 (F) | 0.0470 | 6.85x | `VERIFIED-PASS` |
+| Mish | 4096 elements, forward + backward | 0.0991 | 0.1305 (F) | — | 1.32x | `VERIFIED-PASS (eager only)` |
+| Mish | 16384 elements, inference | 0.0113 | 0.1439 (F) | 0.0677 | 6.01x | `VERIFIED-PASS` |
+| Mish | 65536 elements, inference | 0.0368 | 0.3115 (F) | 0.1432 | 3.89x | `VERIFIED-PASS` |
+| Mish | 65536 elements, forward + backward | 0.2008 | 0.7672 (F) | — | 3.82x | `VERIFIED-PASS (eager only)` |
+| Mish | 262144 elements, inference | 0.0545 | 0.3621 (F) | 0.4153 | 6.64x | `VERIFIED-PASS` |
+| Mish | 1048576 elements, inference | 0.1202 | 1.4234 (F) | 1.4709 | 11.85x | `VERIFIED-PASS` |
+| Mish | 1048576 elements, forward + backward | 0.4008 | 3.1890 (F) | — | 7.96x | `VERIFIED-PASS (eager only)` |
+| CSR sample | V=20k deg~25 seeds=1024 fanout=10 | 0.0932 | 1.3033 (vectorized PyTorch) | — | 13.98x | `VERIFIED-PASS (no torch primitive)` |
+| CSR sample | V=100k deg~30 seeds=4096 fanout=15 | 0.1994 | 2.9962 (vectorized PyTorch) | — | 15.03x | `VERIFIED-PASS (no torch primitive)` |
+<!-- phase1-cpu:end -->
+
+## Memory
+
+Highest extra memory during the calls, in a fresh process each: outputs, saved tensors and scratch buffers.
+
+<!-- memory:begin -->
+**VERIFIED (local)** 2026-12-20 21:11, `python python/benchmarks/bench_memory.py --update-benchmarks`. Windows-10-10.0.19045-SP0, AMD64 Family 25 Model 33 Stepping 0, AuthenticAMD, Python 3.12.10, PyTorch 2.14.1+cu126, median of 3 processes.
+
+| Memory | Case | `alrust` (MB) | PyTorch (MB) | alrust / PyTorch |
+| :--- | :--- | :--- | :--- | :--- |
+| RSS | RNN training step, dense B=64 T=64 H=256 | 59.7 | 40.3 | 1.48x |
+| RSS | RNN training step, 64 sequences, len 16-128, H=256 | 48.0 | 38.0 | 1.26x |
+| RSS | LSTM training step, 64 sequences, len 16-128, H=128 | 52.6 | 75.2 | 0.70x |
+| RSS | LSTM training step, 64 sequences, len 16-128, H=256 | 80.5 | 113.0 | 0.71x |
+| RSS | GRU training step, 64 sequences, len 16-128, H=128 | 53.8 | 66.7 | 0.81x |
+| RSS | GRU training step, 64 sequences, len 16-128, H=256 | 80.6 | 116.1 | 0.69x |
+| RSS | LSTM training step, 2 layers, both directions, 64 seq, len 16-128, H=128 | 125.2 | 163.3 | 0.77x |
+| RSS | GRU training step, 2 layers, both directions, 64 seq, len 16-128, H=128 | 121.0 | 157.0 | 0.77x |
+| RSS | Multi-hop sampling, V=1000k, 1024 seeds, [15, 10, 5] | 78.9 | 99.1 | 0.80x |
+| VRAM | Multi-hop sampling, V=1000k, 1024 seeds, [15, 10, 5] | 71.5 | 65.7 | 1.09x |
+<!-- memory:end -->
+
+The tanh RNN needs more memory than PyTorch here, 1.25x to 1.5x: a loss. The LSTM, the GRU and the CPU sampler
+need less, the GPU sampler slightly more. The LSTM and the GRU were measured with H=128 and H=256.
+
+---
+
+## Phase 1 — v2 GPU Results
+
+<!-- phase1-gpu:begin -->
+**VERIFIED (local)** 2026-12-20 21:13, `python python/benchmarks/bench_phase1_gpu.py --update-benchmarks`. Windows-10-10.0.19045-SP0, AMD64 Family 25 Model 33 Stepping 0, AuthenticAMD, Python 3.12.10, PyTorch 2.14.1+cu126, NVIDIA GeForce RTX 3060, CUDA 12.6. Median ms per call including GPU completion. The last column is alrust's CPU kernel plus the copy to the GPU.
+
+| Module | Regime / Shape | `alrust-gpu` (ms) | PyTorch GPU (ms) | Speedup | Status | CPU kernel + copy (ms) |
+| :--- | :--- | :--- | :--- | :--- | :--- | :--- |
+| CSR sample | V=20k deg~25 seeds=1024 fanout=10 | 0.1726 | 0.5371 (PyTorch top-k) | 3.11x | `VERIFIED-PASS` | 0.2921 |
+| CSR sample | V=100k deg~30 seeds=4096 fanout=15 | 0.1892 | 0.6288 (PyTorch top-k) | 3.32x | `VERIFIED-PASS` | 0.4650 |
+| CSR sample | V=1000k deg~30 seeds=65536 fanout=10 | 0.7665 | 2.5823 (PyTorch top-k) | 3.37x | `VERIFIED-PASS` | 8.5588 |
+| Subgraph | V=100k deg~30 seeds=512 fanouts=[10, 10] | 2.1541 | 3.9130 (top-k + unique) | 1.82x | `VERIFIED-PASS` | 1.9906 |
+| Subgraph | V=1000k deg~30 seeds=1024 fanouts=[15, 10, 5] | 4.8927 | 11.8656 (top-k + unique) | 2.43x | `VERIFIED-PASS` | 54.7149 |
+| Mish | 4096 elements | 0.0172 | 0.0075 (F.mish) | 0.44x | `VERIFIED-FAIL/SLOWER` | — |
+| Mish | 1048576 elements | 0.0326 | 0.0320 (F.mish) | 0.98x | `VERIFIED-FAIL/SLOWER` | — |
+| Mish | 16777216 elements | 0.4801 | 0.4658 (F.mish) | 0.97x | `VERIFIED-FAIL/SLOWER` | — |
+
+- **CSR sample (GPU):** passed the gate in every regime.
+- **Mish (GPU):** `STATUS: FAILED / NOT ADOPTED`.
+- **Subgraph (GPU):** passed the gate in every regime.
+<!-- phase1-gpu:end -->
+
+RNN on GPU: `FALLBACK TO PYTORCH GPU`. No kernel was written: PyTorch already calls cuDNN, a fused
+vendor kernel that also handles packed sequences.
+
+---
+
+## Threads
+
+Why a mid-size RNN was slower on 8 threads than on 4, and what PyTorch's busy-waiting workers cost.
+The rule that follows from it is in [README.md](README.md#threads).
+
+<!-- threads:begin -->
+**VERIFIED (local)** 2026-12-20 21:07, `python python/benchmarks/bench_threads.py --update-benchmarks`. Windows-10-10.0.19045-SP0, AMD64 Family 25 Model 33 Stepping 0, AuthenticAMD, Python 3.12.10, PyTorch 2.14.1+cu126, 8 physical and 16 logical cores.
+
+| Shape | Threads | Alone (ms) | Right after a PyTorch op (ms) | Same, spin set to 1 ms (ms) | Same, spin set to 0 (ms) |
+| :--- | :--- | :--- | :--- | :--- | :--- |
+| B=16 T=32 H=128 | 1 | 0.453 | 0.463 | 0.474 | 0.474 |
+| B=16 T=32 H=128 | 2 | 0.269 | 0.284 | 0.324 | 0.302 |
+| B=16 T=32 H=128 | 4 | 0.185 | 0.211 | 0.201 | 0.206 |
+| B=16 T=32 H=128 | 6 | 0.194 | 0.290 | 0.278 | 0.210 |
+| B=16 T=32 H=128 | 8 | 0.200 | 0.295 | 0.299 | 0.221 |
+| B=16 T=32 H=128 | 16 | 0.212 | 0.285 | 0.299 | 0.231 |
+| B=64 T=64 H=256 | 1 | 12.151 | 12.662 | 13.100 | 12.564 |
+| B=64 T=64 H=256 | 2 | 5.972 | 6.063 | 6.091 | 6.151 |
+| B=64 T=64 H=256 | 4 | 3.109 | 3.198 | 3.151 | 3.144 |
+| B=64 T=64 H=256 | 6 | 2.136 | 3.895 | 2.600 | 2.219 |
+| B=64 T=64 H=256 | 8 | 1.989 | 3.556 | 3.130 | 2.877 |
+| B=64 T=64 H=256 | 16 | 1.902 | 1.915 | 2.058 | 2.001 |
+
+The same setting and work that never leaves PyTorch, 8 threads:
+
+| PyTorch's own work | Default spin (ms) | 1 ms spin (ms) | 0 spin (ms) | 1 ms / default | 0 / default |
+| :--- | :--- | :--- | :--- | :--- | :--- |
+| exp, 40k elements | 0.0143 | 0.0146 | 0.0303 | 1.02x | 2.12x |
+| exp, 40k elements, after a 3 ms pause | 0.0335 | 0.0400 | 0.0482 | 1.19x | 1.44x |
+| exp, 4M elements | 0.8717 | 0.8559 | 0.8170 | 0.98x | 0.94x |
+| matrix product 512x512 | 0.7032 | 0.6917 | 0.6028 | 0.98x | 0.86x |
+| nn.LSTM, T=32 B=64 H=128 | 2.3953 | 2.2609 | 3.1546 | 0.94x | 1.32x |
+| MLP training step with Adam | 2.0181 | 2.1606 | 2.4377 | 1.07x | 1.21x |
+<!-- threads:end -->
+
+Use `with alrust.torch_spin(0):` around the code that needs it; it restores the old setting. Neither
+setting is free, and the sizes change between runs. Three runs on the reference machine:
+
+| | 1 ms | 0 |
+| :--- | :--- | :--- |
+| alrust, `B=64 T=64 H=256`, slowdown after a PyTorch op | partly, completely, partly gone | gone, gone, partly gone (3.5 to 2.5 ms, alone 1.9 ms) |
+| alrust, `B=16 T=32 H=128`, same | still there | mostly gone |
+| Small PyTorch op (`exp`, 40k elements) | 1.41x, 0.93x and 0.99x of the default time | **3.37x, 2.22x and 2.27x slower** |
+| MLP training step | 1.06x, 1.00x and 0.99x | 1.15x, 1.23x and 1.32x slower |
+
+---
+
+## Engineering ideas
+
+Hypotheses and pass rules are in [DECISIONS.md](DECISIONS.md#phase-1-hardening-gap-analysis-and-ideas).
+
+<!-- ideas:begin -->
+**VERIFIED (local)** 2026-12-20 21:13, `python python/benchmarks/bench_ideas.py --update-benchmarks`. Windows-10-10.0.19045-SP0, AMD64 Family 25 Model 33 Stepping 0, AuthenticAMD, Python 3.12.10, PyTorch 2.14.1+cu126, 8 threads each.
+
+| Idea | Case | `alrust` (ms) | Best alternative (ms) | Speedup | Status | Others |
+| :--- | :--- | :--- | :--- | :--- | :--- | :--- |
+| H1 jagged RNN | 32 sequences, len 10-128, H=128, inference | 1.4389 | 4.5753 (torch index pack) | 3.18x | `VERIFIED-PASS` | torch pack_sequence 5.863 |
+| H1 jagged RNN | 32 sequences, len 10-128, H=128, gain over our packed path | 1.4150 | 1.9392 (alrust with pack_sequence) | 1.37x | `VERIFIED-PASS` | — |
+| H1 jagged RNN | 32 sequences, len 10-128, H=128, training step | 2.8002 | 23.2526 (torch index pack) | 8.30x | `VERIFIED-PASS` | torch pack_sequence 27.755 |
+| H1 jagged RNN | 16 sequences, len 8 and one 128, H=64, inference | 0.1263 | 1.8285 (torch index pack) | 14.48x | `VERIFIED-PASS` | torch pack_sequence 2.064 |
+| H1 jagged RNN | 16 sequences, len 8 and one 128, H=64, gain over our packed path | 0.1274 | 0.4920 (alrust with pack_sequence) | 3.86x | `VERIFIED-PASS` | — |
+| H1 jagged RNN | 16 sequences, len 8 and one 128, H=64, training step | 0.6633 | 11.5000 (torch index pack) | 17.34x | `VERIFIED-PASS` | torch pack_sequence 13.611 |
+| H1 jagged RNN | 256 sequences, len 1-20, H=64, inference | 0.4161 | 1.3576 (torch index pack) | 3.26x | `VERIFIED-PASS` | torch pack_sequence 3.649 |
+| H1 jagged RNN | 256 sequences, len 1-20, H=64, gain over our packed path | 0.3736 | 2.4689 (alrust with pack_sequence) | 6.61x | `VERIFIED-PASS` | — |
+| H1 jagged RNN | 256 sequences, len 1-20, H=64, training step | 1.5157 | 5.3373 (torch index pack) | 3.52x | `VERIFIED-PASS` | torch pack_sequence 8.871 |
+| H2 multi-hop sampling | V=100k deg~30 seeds=512 fanouts=[10, 10] | 1.5847 | 3.4735 (PyG pyg_lib) | 2.19x | `VERIFIED-PASS` | torch top-k + unique 16.784 |
+| H2 multi-hop sampling | V=100k deg~30 seeds=512 fanouts=[10, 10], one alrust thread against PyG | 1.8478 | 3.4142 (PyG pyg_lib) | 1.85x | `VERIFIED-PASS` | — |
+| H2 multi-hop sampling | V=100k deg~30 seeds=512 fanouts=[10, 10], gain from fusing | 1.5002 | 12.6480 (alrust one-hop + unique) | 8.43x | `VERIFIED-PASS` | — |
+| H2 multi-hop sampling | V=1000k deg~30 seeds=1024 fanouts=[15, 10, 5] | 56.6934 | 175.7663 (PyG pyg_lib) | 3.10x | `VERIFIED-PASS` | torch top-k + unique 310.488 |
+| H2 multi-hop sampling | V=1000k deg~30 seeds=1024 fanouts=[15, 10, 5], one alrust thread against PyG | 68.8236 | 180.5666 (PyG pyg_lib) | 2.62x | `VERIFIED-PASS` | — |
+| H2 multi-hop sampling | V=1000k deg~30 seeds=1024 fanouts=[15, 10, 5], gain from fusing | 51.5070 | 233.8415 (alrust one-hop + unique) | 4.54x | `VERIFIED-PASS` | — |
+
+PyG: `pyg_lib` 0.9.0+pt214cu126, default options. DGL: not applicable, its last release on PyPI (2.2.1) needs PyTorch 2.3 or older.
+
+Time relative to always picking the faster engine, 96 random activation cases:
+
+| Policy | Relative time |
+| :--- | :--- |
+| Always PyTorch | 1.508 |
+| Always Rust | 1.161 |
+| Built-in table | 1.043 |
+| Calibrated router | 1.037 |
+
+H3 `VERIFIED-PASS`: calibrated routing is within 10% of perfect and at least as good as either library.
+Cases routed to Rust although PyTorch was faster: none.
+
+Dense RNN, Rust speedup over `nn.RNN` in alternating calls, by number of steps `T`. `*` marks cells that the built-in rule gives to Rust:
+
+| Mode | H | B | T=1 | T=2 | T=4 | T=8 | T=32 |
+| :--- | :--- | :--- | :--- | :--- | :--- | :--- | :--- |
+| inference | 32 | 1 | 1.44x* | 1.74x* | 2.06x* | 2.88x* | 5.74x* |
+| inference | 32 | 8 | 1.58x* | 1.83x* | 2.29x* | 3.08x* | 6.96x* |
+| inference | 32 | 64 | 1.55x* | 1.71x* | 1.95x* | 2.34x* | 2.75x* |
+| inference | 128 | 1 | 1.49x* | 1.79x* | 2.14x* | 2.73x* | 4.19x* |
+| inference | 128 | 8 | 1.33x* | 1.44x* | 1.61x* | 1.82x* | 2.93x* |
+| inference | 128 | 64 | 1.03x | 0.89x | 1.09x | 1.58x* | 2.53x* |
+| inference | 256 | 1 | 1.49x* | 1.63x* | 1.86x* | 1.91x* | 2.46x* |
+| inference | 256 | 8 | 0.90x | 1.00x | 0.96x | 1.38x* | 2.31x* |
+| inference | 256 | 64 | 0.75x | 0.99x | 1.26x | 1.42x* | 1.64x* |
+| inference | 512 | 1 | 1.43x | 1.34x | 1.43x | 1.23x | 0.98x |
+| inference | 512 | 8 | 0.56x | 0.36x | 0.48x | 0.63x | 1.23x |
+| inference | 512 | 64 | 0.42x | 0.59x | 0.76x | 0.94x | 1.35x |
+| training | 32 | 1 | 0.77x | 0.96x | 1.15x | 2.00x* | 5.00x* |
+| training | 32 | 8 | 0.85x | 0.97x | 1.48x | 2.23x* | 6.22x* |
+| training | 32 | 64 | 0.85x | 1.19x | 1.38x | 1.84x* | 4.16x* |
+| training | 128 | 1 | 0.79x | 1.05x | 1.29x | 1.88x* | 4.92x* |
+| training | 128 | 8 | 0.82x | 0.99x | 1.20x | 1.82x* | 3.35x* |
+| training | 128 | 64 | 0.74x | 0.88x | 0.96x | 1.35x* | 2.27x* |
+| training | 256 | 1 | 0.79x | 0.97x | 1.32x | 1.92x* | 3.93x* |
+| training | 256 | 8 | 0.73x | 0.85x | 0.95x | 1.23x* | 2.55x* |
+| training | 256 | 64 | 0.59x | 0.67x | 0.86x | 1.15x* | 1.43x* |
+| training | 512 | 1 | 0.63x | 0.57x | 0.85x | 0.79x | 1.06x |
+| training | 512 | 8 | 0.31x | 0.27x | 0.26x | 0.36x | 0.91x |
+| training | 512 | 64 | 0.22x | 0.32x | 0.44x | 0.68x | 1.12x |
+
+`BELOW GATE`, although that rule gives them to Rust (not a full gate pass): T=8 B=8 H=256 training: 1.23x, T=8 B=64 H=256 training: 1.15x.
+<!-- ideas:end -->
+
+---
+
+## Other Rust frameworks
+
+Same weights and inputs, results compared before timing. Candle and Burn have no packed sequences,
+so ragged batches are padded for them. Neither used an external BLAS.
+
+<!-- competitors:begin -->
+**VERIFIED (local)** 2026-12-18 23:46, `python python/benchmarks/bench_competitors.py --update-benchmarks`. Windows-10-10.0.19045-SP0, AMD64 Family 25 Model 33 Stepping 0, AuthenticAMD, Python 3.12.10, PyTorch 2.14.1+cu126 (not used here). Candle 0.11.1, Burn 0.22.1 (flex), 16 Rayon threads.
+
+| Op | Regime / Shape | `alrust-core` (ms) | Candle (ms) | Burn (ms) | Speedup vs best | Status |
+| :--- | :--- | :--- | :--- | :--- | :--- | :--- |
+| RNN | B=1 T=1 H=64 | 0.0006 | 0.0194 | 0.0072 | 12.54x | `VERIFIED-PASS` |
+| RNN | B=1 T=32 H=64 | 0.0111 | 0.3283 | 0.1740 | 15.71x | `VERIFIED-PASS` |
+| RNN | dense B=16 T=32 H=128 | 0.1796 | 1.4199 | 1.3759 | 7.66x | `VERIFIED-PASS` |
+| RNN | dense B=64 T=64 H=256 | 1.9004 | 21.5771 | 29.2820 | 11.35x | `VERIFIED-PASS` |
+| RNN | ragged B=16 len 128,8x15 H=64 | 0.0634 | 2.6980 | 2.0477 | 32.30x | `VERIFIED-PASS` |
+| RNN | ragged B=32 len 10-128 H=128 | 0.5319 | 9.5552 | 10.4660 | 17.96x | `VERIFIED-PASS` |
+| SiLU | 4096 elements | 0.0021 | 0.0135 | 0.0277 | 6.52x | `VERIFIED-PASS` |
+| SiLU | 65536 elements | 0.0315 | 0.0933 | 0.4354 | 2.96x | `VERIFIED-PASS` |
+| SiLU | 1048576 elements | 0.6157 | 1.0209 | 7.4932 | 1.66x | `VERIFIED-PASS` |
+| GELU | 4096 elements | 0.0033 | 0.0549 | 0.0577 | 16.52x | `VERIFIED-PASS` |
+| GELU | 65536 elements | 0.0366 | 0.3287 | 0.9280 | 8.99x | `VERIFIED-PASS` |
+| GELU | 1048576 elements | 0.5990 | 2.7042 | 15.1747 | 4.51x | `VERIFIED-PASS` |
+| Mish | 4096 elements | 0.0024 | 0.0627 | 0.0883 | 26.16x | `VERIFIED-PASS` |
+| Mish | 65536 elements | 0.0326 | 0.5728 | 1.4162 | 17.57x | `VERIFIED-PASS` |
+| Mish | 1048576 elements | 0.5765 | 5.6658 | 22.9634 | 9.83x | `VERIFIED-PASS` |
+<!-- competitors:end -->
+
+---
+
+## Profile and matrix back ends
+
+**`UNVERIFIED (server)`**, 2026-12-20: times from the 2-core development server, not the reference machine. Repeat with
+`python scripts/run_phase1.py --criterion` (Criterion) and `python scripts/profile_kernels.py` (Callgrind, Linux only).
+
+Tanh RNN, forward pass, median microseconds with the 95 % interval, `cargo bench -p alrust-core`:
+
+| Shape | Own AVX2 engine | `faer` | `faer`, weights transposed before | `matrixmultiply` |
+| :--- | :--- | :--- | :--- | :--- |
+| B1 T32 H64 | 9.8 (9.8 to 9.8) | 13.4 (13.3 to 13.4) | 15.2 (15.1 to 15.3) | 64.7 (64.6 to 64.7) |
+| B1 T32 H256 | 174.2 (174.0 to 174.3) | 192.7 (191.5 to 193.9) | 214.1 (213.8 to 214.8) | 884.3 (883.4 to 884.7) |
+| B16 T32 H128 | 328.8 (327.7 to 330.0) | 397.3 (389.5 to 403.1) | 359.9 (356.4 to 365.4) | 420.4 (419.2 to 421.4) |
+| B64 T64 H256 | 6764.8 (6739.9 to 6815.4) | 11479.9 (11341.2 to 11539.5) | 10662.0 (10507.0 to 10769.0) | 9742.8 (9723.6 to 9765.0) |
+
+| Kernel | Median, microseconds |
+| :--- | :--- |
+| `activations_f32/silu/256` | 0.138 |
+| `activations_f32/silu/65536` | 49.778 |
+| `activations_f32/gelu_tanh/256` | 0.278 |
+| `activations_f32/gelu_tanh/65536` | 58.436 |
+| `activations_f32/mish/256` | 0.157 |
+| `activations_f32/mish/65536` | 41.448 |
+| `csr_sample_20k_fanout10_seeds1024` | 76.073 |
+
+Simulated L2 misses (512 KB, 8-way, one thread, 4 sequences of 64 steps), as a share of the cache lines of the recurrent weights
+per step. Above 512 KB every step loads all weights again. Counts, not times:
+
+| Cell | H | Weights | Instructions | Reading misses | Share per step |
+| :--- | :--- | :--- | :--- | :--- | :--- |
+| LSTM | 64 | 64 KB | 14.5 M | 3,819 | 0.01 |
+| LSTM | 96 | 144 KB | 29.3 M | 39,406 | 0.07 |
+| LSTM | 128 | 256 KB | 49.5 M | 258,633 | 0.25 |
+| LSTM | 160 | 400 KB | 74.9 M | 428,365 | 0.26 |
+| LSTM | 176 | 484 KB | 89.7 M | 1,004,542 | 0.51 |
+| LSTM | 192 | 576 KB | 105.7 M | 2,807,619 | 1.19 |
+| LSTM | 224 | 784 KB | 141.9 M | 3,809,442 | 1.19 |
+| LSTM | 256 | 1024 KB | 183.4 M | 4,959,844 | 1.18 |
+| GRU | 64 | 48 KB | 11.0 M | 3,342 | 0.02 |
+| GRU | 96 | 108 KB | 22.0 M | 23,531 | 0.05 |
+| GRU | 128 | 192 KB | 37.2 M | 113,480 | 0.14 |
+| GRU | 160 | 300 KB | 56.3 M | 315,242 | 0.26 |
+| GRU | 176 | 363 KB | 67.3 M | 385,622 | 0.26 |
+| GRU | 192 | 432 KB | 79.3 M | 549,436 | 0.31 |
+| GRU | 224 | 588 KB | 106.4 M | 2,850,179 | 1.18 |
+| GRU | 256 | 768 KB | 137.4 M | 3,712,103 | 1.18 |
+
+Quick comparisons with `pytest-benchmark`: `python -m pytest python/benchmarks/micro.py --benchmark-group-by=group`. They are for
+comparing two versions of the code. Speed gates use `python/benchmarks/_common.py`.

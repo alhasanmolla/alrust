@@ -1,0 +1,32 @@
+16 logical cores, 32 steps, one sequence, recurrence only
+Speedups are against one thread with panels.
+    H  weights    threads   ms, back to back        ms, after 2 ms pause    weights per thread
+  128  panels           1     0.0941  (1.00x)         0.0956  (1.00x)         256 KB
+  128  panels           2     0.0543  (1.73x)         0.0596  (1.60x)         128 KB
+  128  panels           4     0.0347  (2.71x)         0.0441  (2.17x)          64 KB
+  128  panels           8     0.0327  (2.87x)         0.0456  (2.10x)          32 KB
+  128  as stored        1     0.1086  (0.87x)         0.1125  (0.85x)         256 KB
+  128  as stored        2     0.0589  (1.60x)         0.0642  (1.49x)         128 KB
+  128  as stored        4     0.0372  (2.53x)         0.0430  (2.22x)          64 KB
+  128  as stored        8     0.0377  (2.49x)         0.0392  (2.44x)          32 KB
+  128  today's library         0.1512  (0.62x)         0.1541  (0.62x)       one input value per step
+  256  panels           1     0.4269  (1.00x)         0.4262  (1.00x)        1024 KB
+  256  panels           2     0.2129  (2.00x)         0.2146  (1.99x)         512 KB
+  256  panels           4     0.1023  (4.17x)         0.1062  (4.01x)         256 KB
+  256  panels           8     0.0954  (4.47x)         0.0719  (5.93x)         128 KB
+  256  as stored        1     0.4678  (0.91x)         0.4736  (0.90x)        1024 KB
+  256  as stored        2     0.2227  (1.92x)         0.2314  (1.84x)         512 KB
+  256  as stored        4     0.2139  (2.00x)         0.1177  (3.62x)         256 KB
+  256  as stored        8     0.1038  (4.11x)         0.0703  (6.06x)         128 KB
+  256  today's library         0.4885  (0.87x)         0.4804  (0.89x)       one input value per step
+  512  panels           1     1.6389  (1.00x)         1.6350  (1.00x)        4096 KB
+  512  panels           2     0.8613  (1.90x)         0.8422  (1.94x)        2048 KB
+  512  panels           4     0.4495  (3.65x)         0.4256  (3.84x)        1024 KB
+  512  panels           8     0.3777  (4.34x)         0.2344  (6.98x)         512 KB
+  512  as stored        1     1.7997  (0.91x)         1.7880  (0.91x)        4096 KB
+  512  as stored        2     0.9325  (1.76x)         0.9330  (1.75x)        2048 KB
+  512  as stored        4     0.4895  (3.35x)         0.4803  (3.40x)        1024 KB
+  512  as stored        8     0.4670  (3.51x)         0.3014  (5.42x)         512 KB
+  512  today's library         1.8053  (0.91x)         1.7962  (0.91x)       one input value per step
+
+GO ON: H=256, 4 threads reach 4.17x of one thread (needed: 1.6x); 4.01x after a pause.

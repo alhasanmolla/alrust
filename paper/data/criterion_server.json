@@ -1,0 +1,143 @@
+{
+ "machine": "2-core development server, UNVERIFIED (server)",
+ "rows": [
+  {
+   "name": "activations_f32/gelu_tanh/256",
+   "median_us": 0.278,
+   "low_us": 0.276,
+   "high_us": 0.28
+  },
+  {
+   "name": "activations_f32/gelu_tanh/65536",
+   "median_us": 58.436,
+   "low_us": 57.784,
+   "high_us": 59.217
+  },
+  {
+   "name": "activations_f32/mish/256",
+   "median_us": 0.157,
+   "low_us": 0.157,
+   "high_us": 0.158
+  },
+  {
+   "name": "activations_f32/mish/65536",
+   "median_us": 41.448,
+   "low_us": 41.139,
+   "high_us": 42.169
+  },
+  {
+   "name": "activations_f32/silu/256",
+   "median_us": 0.138,
+   "low_us": 0.137,
+   "high_us": 0.139
+  },
+  {
+   "name": "activations_f32/silu/65536",
+   "median_us": 49.778,
+   "low_us": 46.334,
+   "high_us": 55.029
+  },
+  {
+   "name": "csr_sample_20k_fanout10_seeds1024",
+   "median_us": 76.073,
+   "low_us": 69.791,
+   "high_us": 92.515
+  },
+  {
+   "name": "rnn_gemm_backend/auto/B16_T32_H128",
+   "median_us": 328.755,
+   "low_us": 327.686,
+   "high_us": 330.033
+  },
+  {
+   "name": "rnn_gemm_backend/auto/B1_T32_H256",
+   "median_us": 174.165,
+   "low_us": 173.994,
+   "high_us": 174.332
+  },
+  {
+   "name": "rnn_gemm_backend/auto/B1_T32_H64",
+   "median_us": 9.803,
+   "low_us": 9.791,
+   "high_us": 9.818
+  },
+  {
+   "name": "rnn_gemm_backend/auto/B64_T64_H256",
+   "median_us": 6764.778,
+   "low_us": 6739.859,
+   "high_us": 6815.405
+  },
+  {
+   "name": "rnn_gemm_backend/faer_prepared/B16_T32_H128",
+   "median_us": 359.932,
+   "low_us": 356.446,
+   "high_us": 365.38
+  },
+  {
+   "name": "rnn_gemm_backend/faer_prepared/B1_T32_H256",
+   "median_us": 214.096,
+   "low_us": 213.811,
+   "high_us": 214.769
+  },
+  {
+   "name": "rnn_gemm_backend/faer_prepared/B1_T32_H64",
+   "median_us": 15.242,
+   "low_us": 15.115,
+   "high_us": 15.33
+  },
+  {
+   "name": "rnn_gemm_backend/faer_prepared/B64_T64_H256",
+   "median_us": 10661.979,
+   "low_us": 10506.97,
+   "high_us": 10769.044
+  },
+  {
+   "name": "rnn_gemm_backend/faer_raw/B16_T32_H128",
+   "median_us": 397.312,
+   "low_us": 389.533,
+   "high_us": 403.146
+  },
+  {
+   "name": "rnn_gemm_backend/faer_raw/B1_T32_H256",
+   "median_us": 192.743,
+   "low_us": 191.495,
+   "high_us": 193.913
+  },
+  {
+   "name": "rnn_gemm_backend/faer_raw/B1_T32_H64",
+   "median_us": 13.358,
+   "low_us": 13.347,
+   "high_us": 13.395
+  },
+  {
+   "name": "rnn_gemm_backend/faer_raw/B64_T64_H256",
+   "median_us": 11479.91,
+   "low_us": 11341.204,
+   "high_us": 11539.474
+  },
+  {
+   "name": "rnn_gemm_backend/matrixmultiply_raw/B16_T32_H128",
+   "median_us": 420.37,
+   "low_us": 419.159,
+   "high_us": 421.43
+  },
+  {
+   "name": "rnn_gemm_backend/matrixmultiply_raw/B1_T32_H256",
+   "median_us": 884.273,
+   "low_us": 883.36,
+   "high_us": 884.706
+  },
+  {
+   "name": "rnn_gemm_backend/matrixmultiply_raw/B1_T32_H64",
+   "median_us": 64.661,
+   "low_us": 64.582,
+   "high_us": 64.748
+  },
+  {
+   "name": "rnn_gemm_backend/matrixmultiply_raw/B64_T64_H256",
+   "median_us": 9742.841,
+   "low_us": 9723.574,
+   "high_us": 9765.004
+  }
+ ]
+}

@@ -1,0 +1,22 @@
+name: Something is wrong
+description: A crash, a wrong result or an error message
+labels: [bug]
+body:
+  - type: textarea
+    id: what
+    attributes:
+      label: What happened, and what did you expect?
+    validations: { required: true }
+  - type: textarea
+    id: code
+    attributes:
+      label: A short piece of code that shows it
+      render: python
+    validations: { required: true }
+  - type: textarea
+    id: versions
+    attributes:
+      label: Versions
+      description: 'Output of: python -c "import alrust, torch, platform; print(alrust.__version__, torch.__version__, torch.backends.cpu.get_cpu_capability(), platform.platform())"'
+      render: text
+    validations: { required: true }

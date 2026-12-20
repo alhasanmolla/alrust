@@ -1,0 +1,24 @@
+# Comparison with other Rust frameworks. Deliberately outside the main workspace, so that none of
+# these dependencies can reach the library.
+[workspace]
+
+[package]
+name = "alrust-competitors"
+version = "0.0.0"
+edition = "2024"
+publish = false
+
+[dependencies]
+alrust-core = { path = "../crates/alrust-core" }
+candle-core = "=0.11.1"
+candle-nn = "=0.11.1"
+burn = { version = "=0.22.1", default-features = false, features = ["std", "flex"] }
+# Only to turn on Burn's SIMD and multi-threading for its CPU backend.
+burn-flex = "=0.22.1"
+rayon = "=1.12.0"
+serde_json = "1"
+
+[profile.release]
+opt-level = 3
+lto = "thin"
+codegen-units = 1

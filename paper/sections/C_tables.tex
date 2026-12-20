@@ -1,0 +1,19 @@
+\section{Further tables}
+\begin{table*}[t]
+\centering\footnotesize
+\caption{Peak extra memory. A ratio above 1 means that \alrust{} needs more. RSS is main memory of the process, VRAM is GPU memory.}
+\label{tab:memory}
+\input{generated/table_memory}
+\end{table*}
+\begin{table*}[t]
+\centering\footnotesize
+\caption{Other Rust frameworks, milliseconds per call: Candle 0.11.1 and Burn 0.22.1 (flex back end), 16 threads, forward pass.
+Neither has packed sequences, so both pay for padding. Candle has no tanh RNN; it was built from tensor operations.}
+\label{tab:frameworks}
+\input{generated/table_frameworks}
+\end{table*}
+\Cref{tab:memory} gives memory, \cref{tab:frameworks} a comparison with two Rust frameworks, where \alrust{} is
+\nRivalsMin--\nRivalsMax\x{} faster (median \nRivalsMed\x). This run is older than the others in this paper. For the tanh
+RNN, speedups over PyTorch range from \nRnnMin\x{} to \nRnnMax\x{} in the final CPU run. For activations
+the result depends on size: at 64 elements PyTorch is faster for three of the four variants, and between 4k and
+1M elements SiLU and GELU win and lose by turns. The repository lists every row.

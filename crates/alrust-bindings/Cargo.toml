@@ -1,0 +1,26 @@
+[package]
+name = "alrust-bindings"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+description = "Python bindings for alrust."
+
+[lib]
+name = "_alrust_rs"
+crate-type = ["cdylib"]
+
+[features]
+default = ["simd", "rayon"]
+simd = ["alrust-core/simd"]
+rayon = ["alrust-core/rayon"]
+gpu = ["dep:alrust-gpu", "alrust-gpu/cuda"]
+
+[dependencies]
+alrust-core = { path = "../alrust-core", default-features = false }
+alrust-gpu = { path = "../alrust-gpu", optional = true }
+# abi3 is set here, not only in pyproject.toml: `maturin --features gpu` ignores the features listed
+# there, and a build without abi3 gets another file name that Python prefers over this one.
+pyo3 = { workspace = true, features = ["abi3-py311"] }
+numpy = { workspace = true }
+rayon = { workspace = true }

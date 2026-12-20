@@ -1,0 +1,36 @@
+[workspace]
+resolver = "2"
+members = [
+    "crates/alrust-core",
+    "crates/alrust-gpu",
+    "crates/alrust-bindings",
+]
+
+[workspace.package]
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.85"
+license = "MIT OR Apache-2.0"
+
+[workspace.dependencies]
+pyo3 = "=0.30.1"
+numpy = "=0.30.0"
+faer = { version = "=0.24.4", default-features = false, features = ["std"] }
+matrixmultiply = "=0.3.11"
+rayon = "=1.12.0"
+libm = "=0.2.16"
+thiserror = "=2.0.21"
+cudarc = { version = "=0.19.10", default-features = false, features = ["std", "cuda-12060", "driver", "runtime", "nvrtc", "fallback-dynamic-loading"] }
+cc = "=1.15.0"
+criterion = "=0.8.2"
+proptest = "=1.12.0"
+
+[profile.release]
+opt-level = 3
+lto = "thin"
+codegen-units = 1
+
+[profile.bench]
+opt-level = 3
+lto = "thin"
+debug = true

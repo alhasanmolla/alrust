@@ -1,0 +1,163 @@
+{
+  "header": "**VERIFIED (local)** 2026-12-20 21:13, `python python/benchmarks/bench_ideas.py --update-benchmarks`. Windows-10-10.0.19045-SP0, AMD64 Family 25 Model 33 Stepping 0, AuthenticAMD, Python 3.12.10, PyTorch 2.14.1+cu126, 8 threads each.",
+  "columns": [
+    "Idea",
+    "Case",
+    "`alrust` (ms)",
+    "Best alternative (ms)",
+    "Speedup",
+    "Status",
+    "Others"
+  ],
+  "rows": [
+    [
+      "H1 jagged RNN",
+      "32 sequences, len 10-128, H=128, inference",
+      "1.4389",
+      "4.5753 (torch index pack)",
+      "3.18x",
+      "`VERIFIED-PASS`",
+      "torch pack_sequence 5.863"
+    ],
+    [
+      "H1 jagged RNN",
+      "32 sequences, len 10-128, H=128, gain over our packed path",
+      "1.4150",
+      "1.9392 (alrust with pack_sequence)",
+      "1.37x",
+      "`VERIFIED-PASS`",
+      "\u2014"
+    ],
+    [
+      "H1 jagged RNN",
+      "32 sequences, len 10-128, H=128, training step",
+      "2.8002",
+      "23.2526 (torch index pack)",
+      "8.30x",
+      "`VERIFIED-PASS`",
+      "torch pack_sequence 27.755"
+    ],
+    [
+      "H1 jagged RNN",
+      "16 sequences, len 8 and one 128, H=64, inference",
+      "0.1263",
+      "1.8285 (torch index pack)",
+      "14.48x",
+      "`VERIFIED-PASS`",
+      "torch pack_sequence 2.064"
+    ],
+    [
+      "H1 jagged RNN",
+      "16 sequences, len 8 and one 128, H=64, gain over our packed path",
+      "0.1274",
+      "0.4920 (alrust with pack_sequence)",
+      "3.86x",
+      "`VERIFIED-PASS`",
+      "\u2014"
+    ],
+    [
+      "H1 jagged RNN",
+      "16 sequences, len 8 and one 128, H=64, training step",
+      "0.6633",
+      "11.5000 (torch index pack)",
+      "17.34x",
+      "`VERIFIED-PASS`",
+      "torch pack_sequence 13.611"
+    ],
+    [
+      "H1 jagged RNN",
+      "256 sequences, len 1-20, H=64, inference",
+      "0.4161",
+      "1.3576 (torch index pack)",
+      "3.26x",
+      "`VERIFIED-PASS`",
+      "torch pack_sequence 3.649"
+    ],
+    [
+      "H1 jagged RNN",
+      "256 sequences, len 1-20, H=64, gain over our packed path",
+      "0.3736",
+      "2.4689 (alrust with pack_sequence)",
+      "6.61x",
+      "`VERIFIED-PASS`",
+      "\u2014"
+    ],
+    [
+      "H1 jagged RNN",
+      "256 sequences, len 1-20, H=64, training step",
+      "1.5157",
+      "5.3373 (torch index pack)",
+      "3.52x",
+      "`VERIFIED-PASS`",
+      "torch pack_sequence 8.871"
+    ],
+    [
+      "H2 multi-hop sampling",
+      "V=100k deg~30 seeds=512 fanouts=[10, 10]",
+      "1.5847",
+      "3.4735 (PyG pyg_lib)",
+      "2.19x",
+      "`VERIFIED-PASS`",
+      "torch top-k + unique 16.784"
+    ],
+    [
+      "H2 multi-hop sampling",
+      "V=100k deg~30 seeds=512 fanouts=[10, 10], one alrust thread against PyG",
+      "1.8478",
+      "3.4142 (PyG pyg_lib)",
+      "1.85x",
+      "`VERIFIED-PASS`",
+      "\u2014"
+    ],
+    [
+      "H2 multi-hop sampling",
+      "V=100k deg~30 seeds=512 fanouts=[10, 10], gain from fusing",
+      "1.5002",
+      "12.6480 (alrust one-hop + unique)",
+      "8.43x",
+      "`VERIFIED-PASS`",
+      "\u2014"
+    ],
+    [
+      "H2 multi-hop sampling",
+      "V=1000k deg~30 seeds=1024 fanouts=[15, 10, 5]",
+      "56.6934",
+      "175.7663 (PyG pyg_lib)",
+      "3.10x",
+      "`VERIFIED-PASS`",
+      "torch top-k + unique 310.488"
+    ],
+    [
+      "H2 multi-hop sampling",
+      "V=1000k deg~30 seeds=1024 fanouts=[15, 10, 5], one alrust thread against PyG",
+      "68.8236",
+      "180.5666 (PyG pyg_lib)",
+      "2.62x",
+      "`VERIFIED-PASS`",
+      "\u2014"
+    ],
+    [
+      "H2 multi-hop sampling",
+      "V=1000k deg~30 seeds=1024 fanouts=[15, 10, 5], gain from fusing",
+      "51.5070",
+      "233.8415 (alrust one-hop + unique)",
+      "4.54x",
+      "`VERIFIED-PASS`",
+      "\u2014"
+    ]
+  ],
+  "routing": [
+    "Time relative to always picking the faster engine, 96 random activation cases:",
+    "",
+    "| Policy | Relative time |\n| :--- | :--- |\n| Always PyTorch | 1.508 |\n| Always Rust | 1.161 |\n| Built-in table | 1.043 |\n| Calibrated router | 1.037 |",
+    "",
+    "H3 `VERIFIED-PASS`: calibrated routing is within 10% of perfect and at least as good as either library.",
+    "Cases routed to Rust although PyTorch was faster: none.",
+    "",
+    "Dense RNN, Rust speedup over `nn.RNN` in alternating calls, by number of steps `T`. `*` marks cells that the built-in rule gives to Rust:",
+    "",
+    "| Mode | H | B | T=1 | T=2 | T=4 | T=8 | T=32 |\n| :--- | :--- | :--- | :--- | :--- | :--- | :--- | :--- |\n| inference | 32 | 1 | 1.44x* | 1.74x* | 2.06x* | 2.88x* | 5.74x* |\n| inference | 32 | 8 | 1.58x* | 1.83x* | 2.29x* | 3.08x* | 6.96x* |\n| inference | 32 | 64 | 1.55x* | 1.71x* | 1.95x* | 2.34x* | 2.75x* |\n| inference | 128 | 1 | 1.49x* | 1.79x* | 2.14x* | 2.73x* | 4.19x* |\n| inference | 128 | 8 | 1.33x* | 1.44x* | 1.61x* | 1.82x* | 2.93x* |\n| inference | 128 | 64 | 1.03x | 0.89x | 1.09x | 1.58x* | 2.53x* |\n| inference | 256 | 1 | 1.49x* | 1.63x* | 1.86x* | 1.91x* | 2.46x* |\n| inference | 256 | 8 | 0.90x | 1.00x | 0.96x | 1.38x* | 2.31x* |\n| inference | 256 | 64 | 0.75x | 0.99x | 1.26x | 1.42x* | 1.64x* |\n| inference | 512 | 1 | 1.43x | 1.34x | 1.43x | 1.23x | 0.98x |\n| inference | 512 | 8 | 0.56x | 0.36x | 0.48x | 0.63x | 1.23x |\n| inference | 512 | 64 | 0.42x | 0.59x | 0.76x | 0.94x | 1.35x |\n| training | 32 | 1 | 0.77x | 0.96x | 1.15x | 2.00x* | 5.00x* |\n| training | 32 | 8 | 0.85x | 0.97x | 1.48x | 2.23x* | 6.22x* |\n| training | 32 | 64 | 0.85x | 1.19x | 1.38x | 1.84x* | 4.16x* |\n| training | 128 | 1 | 0.79x | 1.05x | 1.29x | 1.88x* | 4.92x* |\n| training | 128 | 8 | 0.82x | 0.99x | 1.20x | 1.82x* | 3.35x* |\n| training | 128 | 64 | 0.74x | 0.88x | 0.96x | 1.35x* | 2.27x* |\n| training | 256 | 1 | 0.79x | 0.97x | 1.32x | 1.92x* | 3.93x* |\n| training | 256 | 8 | 0.73x | 0.85x | 0.95x | 1.23x* | 2.55x* |\n| training | 256 | 64 | 0.59x | 0.67x | 0.86x | 1.15x* | 1.43x* |\n| training | 512 | 1 | 0.63x | 0.57x | 0.85x | 0.79x | 1.06x |\n| training | 512 | 8 | 0.31x | 0.27x | 0.26x | 0.36x | 0.91x |\n| training | 512 | 64 | 0.22x | 0.32x | 0.44x | 0.68x | 1.12x |",
+    "",
+    "`BELOW GATE`, although that rule gives them to Rust (not a full gate pass): T=8 B=8 H=256 training: 1.23x, T=8 B=64 H=256 training: 1.15x."
+  ]
+}

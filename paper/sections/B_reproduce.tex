@@ -1,0 +1,16 @@
+\section{Reproducing the numbers}
+From the root of the repository, with Rust, Python 3.11 or newer and PyTorch installed:
+{\footnotesize
+\begin{verbatim}
+python scripts/run_phase1.py --competitors
+cargo bench -p alrust-core
+python scripts/profile_kernels.py   # Linux
+python paper/make_assets.py
+python paper/make_assets.py --check
+make -C paper
+\end{verbatim}}
+The first command builds the library, runs all tests and then the gates, and writes JSON files to \texttt{reports/}. The
+files used here are copies in \texttt{paper/data}. No measured value in the text, tables and figures is typed by
+hand, with four exceptions: the rows above the line in \cref{tab:gates}, whose JSON files were overwritten by later runs and
+which are copied from the benchmark log; the test counts; the ranges in the list of limitations and the number range given for
+\cref{tab:backends}; and the 1.10\x{} of an earlier Mish run.

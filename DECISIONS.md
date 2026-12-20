@@ -1,0 +1,210 @@
+# Module Decision Table (`alrust`)
+
+All model families, including those not planned: [ROADMAP.md](ROADMAP.md). Failed work and retries:
+[RESEARCH_LOG.md](RESEARCH_LOG.md).
+
+Per Section 2 ("Where Rust Must Earn Its Place"), every module must justify Rust via at least one condition `(a)`–`(f)` and pass the `>= 1.3x` speedup gate against PyTorch CPU (eager + `torch.compile`) or be dropped / delegated to PyTorch.
+
+The table below is the plan from before the first measurement, kept as it was. What differs from it: every gate uses the
+project's own timer (`python/benchmarks/_common.py`), not `pytest-benchmark` or Criterion. Both exist for quick looks
+(`python/benchmarks/micro.py`, `cargo bench -p alrust-core`). GCN, GAT and all of phase 3 were not built; their "Yes" is an
+intention, not a result.
+
+**Conditions:**
+- **(a)** Variable-length / ragged sequences processed WITHOUT padding (packed layout)
+- **(b)** Custom or fused cells/ops PyTorch lacks (minGRU, SRU, LRU, fused variants)
+- **(c)** Low-latency single-sample (`B=1`) or small-batch CPU inference where PyTorch dispatcher overhead dominates
+- **(d)** Torch-free deployment (pure-Rust inference, edge/WASM) with `safetensors` weights
+- **(e)** Sparse / graph ops (CSR GCN/GAT, neighbor sampling) & data pipelines
+- **(f)** Int8 / quantized CPU kernels
+
+| Phase | Module | Use Rust? | Condition(s) | Expected Gain | How It Will Be Measured |
+| :---: | :--- | :---: | :---: | :--- | :--- |
+| 1 | **RNN (tanh) — packed variable-length & small-batch CPU** | **Yes (conditional on benchmark)** | (a), (c), (d) | `>= 1.3x` vs padded `nn.RNN` on ragged batches & `B=1` CPU latency (pre-projected `X @ W_ih^T` + zero-alloc time loop) | Criterion (`faer` vs `matrixmultiply`) + `pytest-benchmark` fwd/bwd/step vs `nn.RNN` eager & `torch.compile`, varying `B, T, H`, padded vs packed |
+| 1 | **RNN (tanh) — large dense padded batches** | **Benchmark / Delegate if < 1.3x** | — | Likely `< 1.3x` vs MKL/oneDNN `nn.RNN`; delegate or document `VERIFIED-FAIL/SLOWER` | Same benchmark sweep on `B >= 32, T >= 64, H >= 256` |
+| 1 | **Custom Activations (GELU / SiLU / Mish)** | **Test & Gate (likely delegate on large tensors)** | (b), (c), (d) | Potential `>= 1.3x` only on small-tensor `B=1` CPU latency or fused ops; likely slower on large tensors vs PyTorch vectorized AVX2 | `pytest-benchmark` vs PyTorch eager + `torch.compile` across tensor sizes `64` to `1M` elements; drop/log honestly if `< 1.3x` |
+| 1 | **GNN Neighbor Sampling (CSR)** | **Yes** | (e) | PyTorch core has no native CSR multi-hop neighbor sampler; huge gain vs Python loops / padded masking | `pytest-benchmark` vs pure-Python/NumPy/PyTorch CSR reference across graphs `10k–1M` edges, fanouts `[10, 5]` |
+| 2 | **Packed LSTM / GRU (variable-length, bidir, multi-layer)** | **Yes** | (a), (c), (d) | `>= 1.3x` on ragged sequences (no wasted FLOPs on padding) & small-batch CPU | Criterion + `pytest-benchmark` vs `pack_padded_sequence` + `nn.LSTM`/`nn.GRU` |
+| 2 | **CSR GCN / GAT** | **Yes** | (e) | Avoids COO/dense materialization overhead; fused scatter-gather aggregation | `pytest-benchmark` vs `torch_sparse` / PyTorch `scatter_add` + `index_select` |
+| 3 | **Custom Fused Cells (minGRU / SRU / LRU)** | **Yes** | (a), (b), (c), (d) | PyTorch lacks fused native kernels; avoids per-timestep Python/ATen dispatch overhead | `pytest-benchmark` vs PyTorch eager & `torch.compile` (including parallel scan / sequential fused) |
+| 3 | **CPU Tiled Multi-Head Attention with Masking** | **Benchmark / Conditional** | (c), (d) | Only kept if `>= 1.3x` on small-batch/torch-free CPU vs PyTorch SDPA | `pytest-benchmark` vs `F.scaled_dot_product_attention` |
+| 3 | **Int8 Quantized CPU Kernels + Safetensors Inference** | **Yes** | (d), (f) | Torch-free edge inference + int8 matmul speedup | Criterion + `pytest-benchmark` vs `torch.ao.quantization` / float32 |
+
+## Phase 1 optimization decisions
+
+| Decision | Reason |
+| :--- | :--- |
+| Own AVX2 RNN engine instead of linking MKL, oneDNN or AOCL-BLIS | The cost was packing `W_hh` and forking threads at every timestep, not the multiply itself. Packing once and one fork/join per sequence fixes both without a C dependency |
+| Re-packing on each call instead of a weight cache for `backend="auto"` | Packing is a small share of a call, so a cache gained nothing and could go stale |
+| SiLU (except very large inputs) and large exact GELU delegated to PyTorch | Measured slower or within noise on the Ryzen 5800X |
+| Dense RNN kept in Rust up to `H=256`, PyTorch from about 362 | 1.72x at `B=64 H=256` on the Ryzen 5800X, 0.98x to 1.33x at `H=512`. The gain comes from better thread scaling; on one thread both engines are near peak FMA throughput |
+| GPU: neighbor sampling adopted | 3.2x to 3.4x faster than PyTorch on the RTX 3060, samples identical to the CPU kernel |
+| GPU: Mish not adopted | 0.41x to 1.01x. At 16M elements PyTorch uses 91 % of the memory bandwidth, so 1.3x is impossible; smaller sizes are not proven ([R1](RESEARCH_LOG.md#r1-mish-on-the-gpu)) |
+| GPU: no RNN kernel | PyTorch already calls cuDNN |
+
+## Phase 1 hardening: gap analysis and ideas
+
+### Where the alternatives lose time
+
+| Failure mode | PyTorch eager / `torch.compile` | Candle 0.11.1 | Burn 0.22.1 | PyG `pyg_lib` |
+| :--- | :--- | :--- | :--- | :--- |
+| Padding waste in ragged batches | Packed sequences exist, but must be built first (`pack_sequence` pads, then packs) | No packed sequences: pays for padding | No packed sequences: pays for padding | not applicable |
+| Copies at the Python border | none inside PyTorch; NumPy round trips elsewhere | none (no Python used here) | none (no Python used here) | none |
+| Call overhead on tiny inputs | 20 to 60 us per RNN call | measured, see BENCHMARKS.md | measured, see BENCHMARKS.md | `UNVERIFIED` |
+| Thread contention with Rayon | OpenMP workers busy-wait up to 200 ms after each op (Intel/LLVM runtime) | own Rayon pool | own Rayon pool | `UNVERIFIED` |
+| tanh RNN | yes | no (LSTM and GRU only), built from tensor ops for the comparison | yes | not applicable |
+| Multi-hop sampling | no primitive | no | no | yes, C++; speed here `UNVERIFIED` |
+
+Candle and Burn entries come from reading the sources of the versions named. DGL is not applicable: its last release
+on PyPI (2.2.1, May 2024) supports PyTorch 2.1 to 2.3, and alrust needs 2.6. PyG has wheels for PyTorch 2.14; `bench_ideas.py`
+measures it when `pyg_lib` is installed: on the reference machine alrust was 2.2x and 3.5x faster, 1.8x and 2.3x on one thread.
+
+### Hypotheses
+
+Each has a pass rule fixed before measuring. Local results are in BENCHMARKS.md.
+
+| | Idea | Pass rule | Development server | Reference machine |
+| :--- | :--- | :--- | :--- | :--- |
+| H1 | **Jagged input.** Run concatenated sequences directly (`AlRustRNN.forward_jagged`), fusing packing, the RNN and unpacking | >= 1.3x over every PyTorch route, including a hand-written index pack | 1.5x to 8.7x, pass | 3.1x to 19.0x, pass |
+| H2 | **Fused multi-hop sampling.** Sample, de-duplicate and relabel in one call (`sample_subgraph`) | >= 1.3x over PyTorch ops and over our own one-hop sampler + `torch.unique` | 4.0x to 7.2x, pass | 5.0x to 12.6x, pass |
+| H3 | **Adaptive router.** Measure both libraries on this machine and route by size, mode and thread count (`alrust.router`) | Total time within 10% of always picking the faster one, and no worse than either library alone | Activations: 1.014 (built-in table 1.026, always Rust 1.338, always PyTorch 1.446), pass. 1 of 48 cases went to Rust although PyTorch was 5% faster | Inference and training: 1.041 (built-in table 1.046, always Rust 1.171, always PyTorch 1.492), pass. Calibrating gains little over the built-in table here, because that table was made on this machine |
+| H4 | **CPU and GPU parity.** One `rng_seed` gives identical samples on both | Bit-identical results | Pass on 200 random graphs per run, kernel source executed as C++ | One-hop and multi-hop: pass on the RTX 3060 |
+| H5 | **Busy-waiting explains the 8-thread slowdown** | The slowdown right after a PyTorch op mostly disappears with `KMP_BLOCKTIME=0` | `B=64 T=64 H=256`: 11.2 ms, 8.4 ms with spinning off, 7.9 ms alone, consistent | `B=64 T=64 H=256`, 8 threads: 3.54 ms, 1.97 ms with spinning off, 1.94 ms alone. Confirmed |
+
+### Bugs found while testing the ideas
+
+| Bug | Effect | Fix |
+| :--- | :--- | :--- |
+| Overlapping random streams in `sample_neighbors` with `rng_seed=0`, the default | Draw `k + 1` for seed `i` always equalled draw `k` for seed `i + 1`, so neighbouring seeds were correlated | Positions are hashed before use, on CPU and GPU. Samples for a given `rng_seed` differ from earlier builds. A statistical test guards it |
+| A thread-count change made after the first local run | `B=16 T=32 H=128` went from 0.19 ms to 0.30 ms on 4 threads | Reverted |
+| GELU (tanh) cutoff at 32,768 | Between 16,385 and 32,767 elements Rust was chosen but ran at about 0.7x | PyTorch uses several threads above 16,384; the cutoff and the calibration grid now follow that |
+| "Every multi-step batch goes to Rust" | Dense `H=512` is only 1.06x to 1.33x, and 2 to 31 steps were never measured | Rule narrowed, then checked at 2, 4 and 8 steps: every case given to Rust was faster, but one is `BELOW GATE` (1.19x, training at `B=64 T=8 H=256`) |
+| A type error only Windows shows | `mypy` failed on the reference machine and passed on Linux | The runner checks both platforms |
+| `torch.compile` failed in the local benchmark | No compiled baseline for activations | PyTorch leaves its cache path unquoted, and that path contains the user name; the benchmark now uses a path without spaces |
+
+## Phase 2: one-layer LSTM
+
+**Outcome, 2026-12-19: `STATUS: FAILED / NOT ADOPTED`.** 26 of 30 target rows reached 1.3x on the reference
+machine, and the rule required all of them. Multi-layer, bidirectional, dropout and GRU were not started.
+
+| Target rows on the reference machine | Passed | Range |
+| :--- | :--- | :--- |
+| Variable length | 12 of 12 | 1.52x to 5.43x |
+| Small batch, H=64 and 128 | 12 of 12 | 1.30x to 3.21x |
+| Small batch, H=256 | 2 of 6 | 0.84x to 2.74x |
+
+### Variable-length LSTM and GRU
+
+Decided with the project owner on 2026-12-20: adopt the LSTM for variable-length input only, and put a
+one-layer GRU through the same narrow gate. No multi-layer, bidirectional or dropout before both are decided.
+
+**Outcome on the reference machine, 2026-12-20:**
+
+| Model | Gate | Consequence |
+| :--- | :--- | :--- |
+| LSTM | `GATE NOT PASSED`, 31 of 32 (1.25x: 16 sequences of length 5 to 50, H=256, inference) | Not confirmed as tested. H above 128 went to PyTorch, following the owner's instruction for H=256 edge cases. All 22 rows up to H=128 passed (1.41x to 2.57x) |
+| GRU | `GATE PASSED`, 32 of 32, 2.25x to 19.27x | Adopted as tested and exported as `alrust.AlRustGRU` |
+
+The LSTM limit of 128 was set after seeing that data. It is the safer side of the rule, not a second gate pass.
+
+| Decision | Reason |
+| :--- | :--- |
+| Adoption counts as confirmed only after a run on new lengths | The rule was chosen after seeing that those 12 rows passed |
+| The rule asked for padding of 1.5x or more, not just "lengths differ" | PyTorch's dense LSTM is as fast as ours. With little padding there is nothing to save: on the development server, 32 sequences with 1.03x to 1.14x padding reached only 0.7x to 1.6x against the padded route at H=64 and H=256 |
+| 1.7x above hidden size 128, at least 16 sequences | At H=256 the margin is smaller, and fewer sequences were never measured on the reference machine |
+| One shared module for both models (`python/alrust/_gated.py`) | The same rule must mean the same thing for both |
+| The benchmark takes its targets from the shipped rule and measures the other shapes with Rust forced | It never compares PyTorch with itself, and shapes that were taken out stay visible |
+| The GRU keeps input and recurrent projections apart | Its reset gate scales `W_hn h + b_hn` before the input is added |
+
+**Weakness of that rule:** it compared with PyTorch's padded route, but a `PackedSequence` outside the rule
+runs in PyTorch's packed LSTM or GRU, the slow route. `VERIFIED (local)`: for LSTM batches with H=256, all sent to
+PyTorch by it, that route is 2.2x to 21x slower than Rust; for one batch with hardly any padding it is 4.1x slower
+(LSTM) and 5.5x slower (GRU). Users who could pad instead would lose less, but alrust cannot switch to padding
+silently: the padded LSTM does not return the right final cell state.
+
+### New rule for packed input
+
+Approved by the project owner on 2026-12-20: judge a `PackedSequence` by what the fallback really runs, PyTorch's
+packed route, and keep the comparison with padding in the tables.
+
+**Outcome on the reference machine, 2026-12-20: `GATE PASSED` for both models**, 60 of 60 rows each (LSTM from 1.52x,
+GRU from 1.76x). Both are adopted inside this rule. The LSTM is no general win over padding: with less than 5 % padding
+only 5 of 30 rows reached 1.3x over a padded `nn.LSTM`, and 7 were slower than it.
+
+| Decision | Reason |
+| :--- | :--- |
+| Any amount of padding, as long as the lengths differ | With equal lengths PyTorch's packed LSTM calls oneDNN's dense kernel (one `aten::mkldnn_rnn_layer`); one shorter sequence is enough to make it work step by step. Seen with PyTorch 2.16; 2.6 always works step by step, so there the rule is stricter than needed |
+| The GRU follows the same rule, although PyTorch has no such shortcut for it | Equal lengths are the dense case, which no GRU gate has covered |
+| At least 16 steps | On the development server, 5 to 9 steps with H=256 reached only 0.77x to 1.31x, and 2 to 4 steps 0.63x to 1.09x |
+| At least 16 sequences, as before | Fewer were never in a gate. The benchmark reports 4 sequences for information |
+| H=256 is back in the rule for the LSTM | Against the packed route it was 2.2x to 21x faster in all 10 rows on the reference machine |
+| Rule, gate and lengths committed before the first trial run | 8 LSTM and 11 GRU rows missed on the development server. Nothing was changed after that |
+
+**Open:** the information rows suggest that the GRU rule could also cover dense input, equal lengths, fewer than 16
+sequences and fewer than 16 steps (1.9x to 13x on the shapes tried). That would need its own gate.
+
+### Several layers, both directions, dropout
+
+Approved by the project owner on 2026-12-20. **Outcome on the reference machine the same day: `GATE PASSED` for both
+models**, 50 of 50 rows each (LSTM from 1.41x, GRU from 1.52x).
+
+| Decision | Reason |
+| :--- | :--- |
+| One layer and direction at a time, with the kernels that already passed | Each has its own tests and gate; a fused version would have to earn its place |
+| Reversing and joining in Rust, not with PyTorch operations | PyTorch's parallel operations leave their threads spinning, and alrust would pay for that between layers |
+| Dropout with PyTorch's own function | Same seed, same masks: results match `nn.LSTM` and `nn.GRU` in training too. The cost: it is a PyTorch operation between two layers |
+| Directions run one after the other | Each already uses all threads |
+| Same routing rule for every number of layers | Every layer sees the same batch; only its input width changes |
+| `proj_size` is still rejected | Changes the recurrence; no kernel for it |
+
+### Dense LSTM inference on few sequences
+
+Follows experiment H6 in [RESEARCH_LOG.md](RESEARCH_LOG.md#r2-dense-lstm).
+
+| Gate on the reference machine | Result | Consequence |
+| :--- | :--- | :--- |
+| First, H up to 512 | `GATE NOT PASSED`, 33 of 36 (1.12x to 1.28x with H=384 and 512 and 3 or 4 sequences) | Not adopted as tested |
+| Second, H up to 256, new shapes | `GATE PASSED`, 41 of 41 (from 1.31x, median 2.0x) | Adopted inside this rule |
+
+
+| Decision | Reason |
+| :--- | :--- |
+| Threads share each step instead of sequences | One sequence used one core, and its weights did not fit into that core's cache |
+| Hidden size up to 256 | With 8 threads, each one's weights then take at most 256 KB and fit into a 512 KB L2 cache. At 384 they take 576 KB. Chosen after the first gate, so it needs the second |
+| One more thread per half a million multiply-adds | In the experiment, 4 threads with that much work each were 2.7x faster than one. The first version asked for more and left some calls on one thread |
+| Up to 8 threads, at least 16 hidden units each | More threads were not measured; fewer units would share cache lines |
+| One such call at a time in the process, others take the old path | Threads that wait for each other may deadlock if two calls hold each other's workers |
+| Waiting threads give up their core after a while, and stop if another one panics | No endless waiting on a busy machine |
+| Inference only, LSTM only | The backward pass and the GRU need their own kernels and gates |
+
+### Results behind the earlier rule
+
+Development server, PyTorch limited to AVX2: LSTM 26 of 32 rows, GRU 30 of 32. `UNVERIFIED (server)`; two cores,
+noisy, and it also predicted worse results than the reference machine in the first LSTM gate.
+
+### First LSTM gate
+
+| Decision | Reason |
+| :--- | :--- |
+| Gate rule fixed before measuring: every target row at least 1.3x, against the best of packed, padded and compiled PyTorch | A rule written afterwards could be bent to fit. The padded route counts because PyTorch runs dense LSTMs through oneDNN, far faster than packed ones |
+| Nothing beyond one unidirectional layer, and no export from `alrust`, until the gate is decided | Stop gate requested for this phase |
+| `AlRustLSTM` derives from `nn.LSTM` | Same parameters, checks, `state_dict` and initialization without copying code; anything the kernel does not cover runs in PyTorch |
+| Weights are packed only above 128 tokens | For short inputs, rearranging 8 `H * H` weights costs more than it saves |
+| Each thread projects its own sequences in windows of 48 tokens | The gates stay in the L2 cache until the recurrence uses them |
+| Weight gradients are split by rows, not tokens | Splitting by tokens needs a private copy of both gradients per thread, which then has to be added up |
+
+Development server (2 cores), PyTorch limited to AVX2 like the reference CPU: 20 of 30 target rows reached
+1.3x. `UNVERIFIED (server)`, noisy, and not a claim about the reference machine. The misses were dense
+sequences of 32 steps with `H >= 128` and some training rows. With AVX-512 enabled for PyTorch, which
+alrust does not use, 13 of 30 did, so the result does not carry over to AVX-512 machines.
+
+### Bugs found in this round
+
+| Bug | Effect | Fix |
+| :--- | :--- | :--- |
+| The source package left out `crates/alrust-gpu` | Building from it failed at once | Included; `scripts/check_wheel.py` builds the wheel from the source package |
+| The wheel contained no license, and `LICENSE-APACHE` was a short notice instead of the license | Not publishable | Full text, both files in both packages |
+| Rust 1.85 was claimed for every build | The `gpu` feature needs 1.88; the check on the reference machine failed | 1.85 for the CPU build, 1.88 with `gpu`; CI tests both |
+| README: "`set_torch_spin_ms` changes PyTorch for the whole process" | Wrong: it applies to the calling thread | Text corrected, `torch_spin` restores the old value |
+| README: advice to use 0, then 1 ms, without local numbers | On the reference machine 1 ms removes only part of the slowdown, and 0 makes small PyTorch ops 3.4x slower | README lists both effects and no longer recommends one value |
+| Fewer GPU waits in multi-hop sampling were expected to make it faster | No measurable change on the RTX 3060 (2.2 ms and 5.1 ms, before 2.2 ms and 4.8 ms) | Kept, but not counted as an improvement |

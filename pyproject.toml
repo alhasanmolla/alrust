@@ -1,0 +1,92 @@
+[build-system]
+requires = ["maturin>=1.16,<2.0"]
+build-backend = "maturin"
+
+[project]
+name = "alrust"
+version = "0.1.0"
+description = "Rust kernels for PyTorch: variable-length RNN, LSTM and GRU batches and graph sampling on the CPU"
+readme = "README.md"
+requires-python = ">=3.11"
+license = "MIT OR Apache-2.0"
+license-files = ["LICENSE", "LICENSE-APACHE", "LICENSE-MIT"]
+authors = [{ name = "alrust contributors" }]
+keywords = ["pytorch", "rust", "lstm", "gru", "rnn", "variable-length", "packed-sequence", "graph-sampling"]
+classifiers = [
+    "Development Status :: 3 - Alpha",
+    "Intended Audience :: Developers",
+    "Intended Audience :: Science/Research",
+    "Programming Language :: Python :: 3",
+    "Programming Language :: Python :: 3.11",
+    "Programming Language :: Python :: 3.12",
+    "Programming Language :: Python :: 3.13",
+    "Programming Language :: Python :: 3.14",
+    "Programming Language :: Rust",
+    "Operating System :: MacOS",
+    "Operating System :: Microsoft :: Windows",
+    "Operating System :: POSIX :: Linux",
+    "Topic :: Scientific/Engineering :: Artificial Intelligence",
+    "Typing :: Typed",
+]
+dependencies = [
+    "numpy>=2.0,<3.0",
+    "torch>=2.6",
+]
+
+# scripts/set_repository.py puts the real address here.
+[project.urls]
+Repository = "https://github.com/alhasanmolla/alrust"
+Documentation = "https://alhasanmolla.github.io/alrust/"
+Changelog = "https://github.com/alhasanmolla/alrust/blob/main/CHANGELOG.md"
+Issues = "https://github.com/alhasanmolla/alrust/issues"
+
+[project.optional-dependencies]
+dev = [
+    "pytest>=8.0",
+    "pytest-benchmark>=5.0",
+    "hypothesis>=6.100",
+    "ruff>=0.15",
+    "mypy>=1.15",
+]
+docs = ["mkdocs-material>=9.6,<10"]
+
+[tool.maturin]
+manifest-path = "crates/alrust-bindings/Cargo.toml"
+module-name = "alrust._alrust_rs"
+python-source = "python"
+features = ["pyo3/extension-module", "pyo3/abi3", "pyo3/abi3-py311"]
+strip = true
+# maturin leaves out optional path dependencies, but cargo needs their manifest to build at all.
+include = [
+    { path = "crates/alrust-gpu/Cargo.toml", format = "sdist" },
+    { path = "crates/alrust-gpu/build.rs", format = "sdist" },
+    { path = "crates/alrust-gpu/src/**/*", format = "sdist" },
+    { path = "assets/*", format = "sdist" },
+]
+
+[tool.pytest.ini_options]
+testpaths = ["python/tests"]
+addopts = "-ra --strict-markers"
+markers = [
+    "slow: slow property-based or large-tensor tests",
+    "gpu: tests requiring a CUDA GPU",
+]
+
+[tool.ruff]
+line-length = 100
+target-version = "py311"
+src = ["python", "scripts"]
+
+[tool.ruff.lint]
+select = ["E", "F", "I", "UP", "B", "SIM"]
+
+[tool.mypy]
+python_version = "3.11"
+strict = true
+warn_unused_configs = true
+mypy_path = "python"
+
+# Optional and without type information; the check must not depend on whether it is installed.
+[[tool.mypy.overrides]]
+module = "pyg_lib.*"
+ignore_missing_imports = true

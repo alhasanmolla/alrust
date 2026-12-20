@@ -1,0 +1,14 @@
+\section{Conclusion}
+A packed recurrent kernel is worth having when a program already uses packed sequences, or when there is padding to avoid. The
+first case gives large factors because PyTorch's packed route is slow. The second is governed by
+$S=\rho\kappa$, and with $\kappa\approx1$ for the LSTM the padding ratio answers the question before any code is written. The size of the
+weights relative to the private cache gives the second limit, and sharing each step between cores moves it. Checking both
+before optimising, and fixing the test before measuring, cost little and prevented several wrong claims, including
+some of our own.
+
+\paragraph{Availability.} Code, raw results and the script that produced every number here are available under the MIT or
+Apache-2.0 licence at \url{https://github.com/alhasanmolla/alrust}.
+
+\paragraph{Use of AI.} The code, the experiments' scripts and this text were written with substantial help from an AI
+assistant (Claude, Anthropic), working to the author's instructions. The benchmarks ran on the author's own machine, and the author is
+responsible for the content.

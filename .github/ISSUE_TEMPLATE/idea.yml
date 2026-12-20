@@ -1,0 +1,15 @@
+name: Idea or research proposal
+description: A new kernel, a faster method or a missing feature
+labels: [idea]
+body:
+  - type: textarea
+    id: problem
+    attributes:
+      label: What is slow or missing?
+      description: Please look at ROADMAP.md and RESEARCH_LOG.md first
+    validations: { required: true }
+  - type: textarea
+    id: why
+    attributes:
+      label: Why could it be faster than PyTorch?
+      description: For example padding that can be skipped, or several steps that can become one

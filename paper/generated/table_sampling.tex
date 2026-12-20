@@ -1,0 +1,13 @@
+\begin{tabular}{@{}llrrrrr@{}}
+\toprule
+Device & Graph and fanouts & Thr. & Ours & PyG & PyTorch ops & Speedup \\
+\midrule
+CPU & $10^5$ nodes, 512 seeds, $[10,10]$ & 8 & 1.58 & 3.47 & 16.78 & 2.19 \\
+CPU & $10^5$ nodes, 512 seeds, $[10,10]$ & 1 & 1.85 & 3.41 & -- & 1.85 \\
+CPU & $10^6$ nodes, 1024 seeds, $[15,10,5]$ & 8 & 56.69 & 175.77 & 310.49 & 3.10 \\
+CPU & $10^6$ nodes, 1024 seeds, $[15,10,5]$ & 1 & 68.82 & 180.57 & -- & 2.62 \\
+\midrule
+GPU & $10^5$ nodes, 512 seeds, $[10,10]$ & -- & 2.15 & -- & 3.91 & 1.82 \\
+GPU & $10^6$ nodes, 1024 seeds, $[15,10,5]$ & -- & 4.89 & -- & 11.87 & 2.43 \\
+\bottomrule
+\end{tabular}

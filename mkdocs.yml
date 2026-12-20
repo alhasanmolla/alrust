@@ -1,0 +1,39 @@
+site_name: alrust
+site_description: Faster sequences and graphs in PyTorch
+site_url: https://alhasanmolla.github.io/alrust/
+repo_url: https://github.com/alhasanmolla/alrust
+edit_uri: edit/main/docs/
+theme:
+  name: material
+  logo: assets/logo.png
+  favicon: assets/logo.png
+  features:
+    - content.action.edit
+    - content.code.copy
+    - navigation.footer
+  palette:
+    - media: "(prefers-color-scheme: light)"
+      scheme: default
+      toggle: { icon: material/brightness-7, name: Dark colors }
+    - media: "(prefers-color-scheme: dark)"
+      scheme: slate
+      toggle: { icon: material/brightness-4, name: Light colors }
+plugins:
+  - search
+markdown_extensions:
+  - tables
+  - pymdownx.highlight
+  - pymdownx.superfences
+  - toc:
+      permalink: true
+nav:
+  - Start: index.md
+  - Install: 1-install.md
+  - First steps: 2-first-steps.md
+  - Replace nn.LSTM: 3-replace-nn-lstm.md
+  - Different lengths: 4-different-lengths.md
+  - Graphs: 5-graphs.md
+  - Activations and training: 6-training.md
+  - Problems and questions: 7-problems.md
+  - For research groups: 8-research.md
+copyright: MIT or Apache-2.0

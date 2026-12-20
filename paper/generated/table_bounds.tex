@@ -1,0 +1,13 @@
+\begin{tabular}{@{}lrrrrl@{}}
+\toprule
+Kernel & PyTorch & Ours & Of limit & Possible & Verdict \\
+\midrule
+Mish, GPU, $2^{12}$ & 0.0075 & 0.44 & 1\% & -- & \notadopted \\
+Mish, GPU, $2^{20}$ & 0.0320 & 0.98 & 73\% & 1.37 & \notadopted \\
+Mish, GPU, $2^{24}$ & 0.4658 & 0.97 & 80\% & 1.25 & \bound \\
+\midrule
+LSTM, $B{=}$1 $T{=}$32 $H{=}$256 & 0.501 & 0.84 & 6\% & 18.0 & \open \\
+LSTM, $B{=}$4 $T{=}$32 $H{=}$256 & 0.760 & 1.06 & 15\% & 6.82 & \open \\
+LSTM, $B{=}$64 $T{=}$64 $H{=}$256 & 12.859 & 1.14 & 28\% & 3.60 & \open \\
+\bottomrule
+\end{tabular}

@@ -1,0 +1,74 @@
+{
+  "header": "**VERIFIED (local)** 2026-12-20 21:13, `python python/benchmarks/bench_phase1_gpu.py --update-benchmarks`. Windows-10-10.0.19045-SP0, AMD64 Family 25 Model 33 Stepping 0, AuthenticAMD, Python 3.12.10, PyTorch 2.14.1+cu126, NVIDIA GeForce RTX 3060, CUDA 12.6. Median ms per call including GPU completion. The last column is alrust's CPU kernel plus the copy to the GPU.",
+  "rows": [
+    [
+      "CSR sample",
+      "V=20k deg~25 seeds=1024 fanout=10",
+      0.17262315274367632,
+      0.5371039472887978,
+      "PyTorch top-k",
+      0.29209647885143336
+    ],
+    [
+      "CSR sample",
+      "V=100k deg~30 seeds=4096 fanout=15",
+      0.18917528089669564,
+      0.6287596154904279,
+      "PyTorch top-k",
+      0.4650264367562901
+    ],
+    [
+      "CSR sample",
+      "V=1000k deg~30 seeds=65536 fanout=10",
+      0.7665316666437624,
+      2.5822692304455606,
+      "PyTorch top-k",
+      8.558760001324117
+    ],
+    [
+      "Subgraph",
+      "V=100k deg~30 seeds=512 fanouts=[10, 10]",
+      2.1541304342226004,
+      3.913011110853404,
+      "top-k + unique",
+      1.990568182505244
+    ],
+    [
+      "Subgraph",
+      "V=1000k deg~30 seeds=1024 fanouts=[15, 10, 5]",
+      4.892666665707818,
+      11.865600002541518,
+      "top-k + unique",
+      54.714900004910305
+    ],
+    [
+      "Mish",
+      "4096 elements",
+      0.01716568782296567,
+      0.007526931123971348,
+      "F.mish",
+      null
+    ],
+    [
+      "Mish",
+      "1048576 elements",
+      0.03259462151125415,
+      0.03199108159019341,
+      "F.mish",
+      null
+    ],
+    [
+      "Mish",
+      "16777216 elements",
+      0.48010217363733554,
+      0.46583020836502936,
+      "F.mish",
+      null
+    ]
+  ],
+  "adopted": {
+    "Mish": false,
+    "CSR sample": true,
+    "Subgraph": true
+  }
+}

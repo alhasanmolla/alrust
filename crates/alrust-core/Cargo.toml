@@ -1,0 +1,27 @@
+[package]
+name = "alrust-core"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+description = "Pure-Rust CPU kernels for alrust (no PyO3 dependency)."
+
+[features]
+default = ["simd", "rayon"]
+simd = []
+rayon = ["dep:rayon", "faer/rayon"]
+
+[dependencies]
+faer = { workspace = true }
+matrixmultiply = { workspace = true }
+libm = { workspace = true }
+thiserror = { workspace = true }
+rayon = { workspace = true, optional = true }
+
+[dev-dependencies]
+criterion = { workspace = true }
+proptest = { workspace = true }
+
+[[bench]]
+name = "phase1_bench"
+harness = false

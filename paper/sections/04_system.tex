@@ -1,0 +1,60 @@
+\section{The library}
+\label{sec:system}
+\alrust{} consists of a Rust core without Python or PyTorch dependencies, a CUDA crate, and Python bindings. Its modules
+mirror \texttt{nn.RNN}, \texttt{nn.LSTM}, \texttt{nn.GRU}, \texttt{nn.GELU}, \texttt{nn.SiLU} and \texttt{nn.Mish}
+\citep{hendrycks2016gelu,elfwing2018silu,misra2019mish}: parameter names and \texttt{state\_dict} layouts match, so trained weights load without conversion. Inputs are read in place. Rust releases Python's
+interpreter lock while it computes, and a panic inside a kernel becomes a Python exception.
+
+\paragraph{Sequence-parallel kernel.} \Cref{alg:packed} is the default. The weights are packed once, the input
+product runs over all $N$ steps, and each thread then takes some of the sequences through the whole recurrence. One
+fork and one join serve the entire call, so \cref{eq:once} applies with a single $f$. Padding never exists. The micro-kernel
+uses AVX2 and FMA, with six rows by sixteen columns per call. The backward pass (\cref{app:gradients}) has the same
+structure with the order of steps reversed.
+
+\begin{algorithm}[t]
+\small
+\caption{Packed forward pass, one layer}\label{alg:packed}
+\KwIn{packed $X\in\R^{N\times I}$, active counts $b_1\ge\dots\ge b_T$, weights, $H_0,C_0$}
+$\hat W\leftarrow$ pack$(W_{hh})$\tcp*{once per call}
+split the sequences between the threads\;
+\ForEach{thread, with its set of sequences $\mathcal S$}{
+  $Z[\mathcal S]\leftarrow X[\mathcal S]\,W_{ih}^\top+b$\tcp*{all steps}
+  \For{$t=1,\dots,T$ while $\mathcal S$ has active sequences}{
+    $Z_t[\mathcal S]\leftarrow Z_t[\mathcal S]+H_{t-1}[\mathcal S]\,\hat W$\;
+    $(H_t,C_t)[\mathcal S]\leftarrow$ cell$(Z_t[\mathcal S],C_{t-1}[\mathcal S])$\;
+  }
+}
+\end{algorithm}
+
+\paragraph{Row-parallel kernel.} For one to four sequences, sharing by sequence leaves cores idle. A second LSTM kernel
+for inference gives each thread a block of hidden units, and with it the matching rows of both weight matrices, then
+waits at a barrier after every step. Blocks are multiples of 16 units, so that two threads do not write to one cache
+line. It uses at most eight threads, one per $2^{19}$ multiply--adds.
+
+\paragraph{Neighbour sampling.} For graph networks in the style of GraphSAGE \citep{hamilton2017graphsage} the library
+draws up to $k$ neighbours per node without replacement by Floyd's method \citep{bentley1987brilliance}, which needs $k$
+random numbers whatever the degree. Integers in a range come from \citet{lemire2019interval}'s method. Each seed node has its
+own SplitMix64 stream \citep{steele2014splitmix}, started from a hash of the global seed and the node's position.
+
+\begin{proposition}
+The sample depends only on the graph, the seed nodes, the fanouts and the global seed, not on the number of threads or
+the device.
+\end{proposition}
+\begin{proof}
+A node's draws are a function of its own stream, whose start depends on the global seed and its position in the
+list. No stream is shared, and the output offsets follow from the degrees, which are known before sampling. Any order
+of execution therefore writes the same values to the same places. Positions in later hops follow from first
+appearance in that fixed output, so the argument repeats for each hop.
+\end{proof}
+
+Tests confirm this bit for bit between thread counts and between the CPU and the GPU. Hashing the position is
+necessary. An earlier version started stream $i$ at state $i\gamma$, where $\gamma$ is SplitMix64's increment. Draw $k+1$ of stream
+$i$ then equalled draw $k$ of stream $i+1$, so that neighbouring nodes received correlated samples although each sample
+looked random by itself. A statistical test now guards against this.
+
+Multi-hop sampling, removal of duplicates and renumbering are fused into one call, which avoids sorting the node list
+after each hop.
+
+\paragraph{Routing.} A small table decides between Rust and PyTorch from the shape, data type, mode and CPU features.
+It can be calibrated on the user's machine. Anything outside a tested rule runs in PyTorch, so the result never depends
+on the route beyond rounding.

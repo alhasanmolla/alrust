@@ -1,0 +1,35 @@
+\section{Background}
+\paragraph{Packed batches.} Let a batch hold $B$ sequences of lengths $T_1\ge\dots\ge T_B$. At step $t$ only
+$b_t=|\{i:T_i\ge t\}|$ of them are active. A packed batch stores the $N=\sum_t b_t=\sum_i T_i$ real steps back to back,
+ordered by time. Padding stores $BT_1$ steps. We call
+\begin{equation}
+\rho=\frac{BT_1}{N}\ge 1
+\end{equation}
+the \emph{padding ratio}.
+
+\paragraph{Gated cells.} With input size $I$, hidden size $H$ and $g$ weight blocks, each step computes
+\begin{equation}
+Z_t=X_tW_{ih}^\top+H_{t-1}W_{hh}^\top+b,\qquad Z_t\in\R^{b_t\times gH},
+\label{eq:affine}
+\end{equation}
+followed by cheap element-wise work. For the LSTM \citep{hochreiter1997lstm,gers2000forget} $g=4$, and with
+$Z_t=[\,i\;f\;\tilde c\;o\,]$,
+\begin{equation}
+\begin{aligned}
+C_t&=\sigma(f)\odot C_{t-1}+\sigma(i)\odot\tanh(\tilde c),\\
+H_t&=\sigma(o)\odot\tanh(C_t).
+\end{aligned}
+\end{equation}
+The GRU \citep{cho2014gru} has $g=3$, the plain tanh RNN $g=1$. The products in \cref{eq:affine} dominate. Over a whole
+batch they need
+\begin{equation}
+W=2gHN(H+I)\ \text{flop},
+\label{eq:work}
+\end{equation}
+and about three times that for a training step, which adds the products for input and weight gradients. The input
+product can run over all $N$ steps at once. The recurrent one cannot: step $t$ needs $H_{t-1}$, so its matrices have
+only $b_t$ rows.
+
+\paragraph{Matrix multiplication.} Fast routines copy (``pack'') the operands into small aligned panels that fit the
+cache levels \citep{goto2008anatomy,vanzee2015blis}. The copy pays off when many rows use it. A recurrent step
+may have just one.

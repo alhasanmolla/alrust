@@ -1,0 +1,82 @@
+{
+  "header": "**VERIFIED (local)** 2026-12-20 21:11, `python python/benchmarks/bench_memory.py --update-benchmarks`. Windows-10-10.0.19045-SP0, AMD64 Family 25 Model 33 Stepping 0, AuthenticAMD, Python 3.12.10, PyTorch 2.14.1+cu126, median of 3 processes.",
+  "columns": [
+    "Memory",
+    "Case",
+    "`alrust` (MB)",
+    "PyTorch (MB)",
+    "alrust / PyTorch"
+  ],
+  "rows": [
+    [
+      "RSS",
+      "RNN training step, dense B=64 T=64 H=256",
+      "59.7",
+      "40.3",
+      "1.48x"
+    ],
+    [
+      "RSS",
+      "RNN training step, 64 sequences, len 16-128, H=256",
+      "48.0",
+      "38.0",
+      "1.26x"
+    ],
+    [
+      "RSS",
+      "LSTM training step, 64 sequences, len 16-128, H=128",
+      "52.6",
+      "75.2",
+      "0.70x"
+    ],
+    [
+      "RSS",
+      "LSTM training step, 64 sequences, len 16-128, H=256",
+      "80.5",
+      "113.0",
+      "0.71x"
+    ],
+    [
+      "RSS",
+      "GRU training step, 64 sequences, len 16-128, H=128",
+      "53.8",
+      "66.7",
+      "0.81x"
+    ],
+    [
+      "RSS",
+      "GRU training step, 64 sequences, len 16-128, H=256",
+      "80.6",
+      "116.1",
+      "0.69x"
+    ],
+    [
+      "RSS",
+      "LSTM training step, 2 layers, both directions, 64 seq, len 16-128, H=128",
+      "125.2",
+      "163.3",
+      "0.77x"
+    ],
+    [
+      "RSS",
+      "GRU training step, 2 layers, both directions, 64 seq, len 16-128, H=128",
+      "121.0",
+      "157.0",
+      "0.77x"
+    ],
+    [
+      "RSS",
+      "Multi-hop sampling, V=1000k, 1024 seeds, [15, 10, 5]",
+      "78.9",
+      "99.1",
+      "0.80x"
+    ],
+    [
+      "VRAM",
+      "Multi-hop sampling, V=1000k, 1024 seeds, [15, 10, 5]",
+      "71.5",
+      "65.7",
+      "1.09x"
+    ]
+  ]
+}

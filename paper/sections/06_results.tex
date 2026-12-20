@@ -1,0 +1,119 @@
+\section{Results}
+\begin{table}[t]
+\caption{All speed gates, in the order they were run. Speedups are over the fastest alternative named by the gate. Rows
+above the line come from earlier versions of the rules, whose full tables are in the repository. The last gate includes
+four rows timed right after a PyTorch operation. ``Deeper models'' have several layers, both directions or dropout.}
+\label{tab:gates}
+\centering\footnotesize\setlength{\tabcolsep}{3.5pt}
+\input{generated/table_gates}
+\end{table}
+
+\begin{figure}[t]
+\includegraphics[width=\columnwidth]{overview}
+\caption{Every benchmark of the five final gates (blue circles), and the one-layer packed benchmarks again over padding
+(orange diamonds). One mark per shape and mode, black ticks at medians. Solid line: equal speed. Dashed line: the
+1.3\x{} pass mark, which applies to the blue rows. Log scale, one machine.}
+\label{fig:overview}
+\end{figure}
+
+\subsection{Packed input}
+\Cref{tab:gates} and \cref{fig:overview} summarise the gates. The final rule for packed input covers batches of at least
+16 sequences and 16 steps with unequal lengths and hidden sizes 32--256, in \texttt{float32} on AVX2. All 60 rows pass for
+each model, and all 50 rows with several layers, both directions or dropout.
+
+The first LSTM gate also contained small dense batches and was not passed. The second compared with padding and missed by
+one row. We then noticed that its rule sent batches to PyTorch's packed route which that route handles worst, so the
+baseline was changed to what the fallback really runs. This makes the gate easier to pass, and it is the reason the next
+section exists.
+
+\subsection{Against padding}
+\label{sec:padding}
+\begin{figure*}[t]
+\centering
+\includegraphics[width=0.92\textwidth]{padding}
+\caption{Speedup over a padded batch in PyTorch's dense kernel against the padding ratio, for the 60 gated shapes of
+each model. Solid line: the prediction $S=\rho$ for a kernel with $\kappa=1$. The LSTM follows it up to
+$\rho\approx3.3$ and falls below it for the two batches with one long sequence among short ones. The GRU lies mostly above
+it.}
+\label{fig:padding}
+\end{figure*}
+
+\begin{table}[t]
+\caption{Packed kernels against padding, one layer. $n$: number of shapes. The last columns count shapes that reach
+1.3\x, shapes where padding is faster, and give the median $\kappa=S/\rho$.}
+\label{tab:padded}
+\centering\footnotesize\setlength{\tabcolsep}{3.2pt}
+\input{generated/table_padded}
+\end{table}
+
+\Cref{fig:padding} tests \cref{eq:rhokappa}. For the LSTM with $H\ge64$ the median $\kappa$ is \nLSTMKappa: per real time
+step our kernel is about as fast as the dense kernel that PyTorch calls, and nearly all of the gain is padding
+avoided. The consequence is unwelcome but clear. With less than 5\,\% padding, \nLittlePass{} of \nLittleRows{} rows reach
+1.3\x{} and in \nLittleSlower{} padding is faster (\cref{tab:padded}). Somebody with such batches who can pad should do
+so. They need to fetch the final states at the right positions, because the dense kernel returns the state after the
+padding.
+
+The model also fails where we said it must. The batches at $\rho>8$ contain one long sequence among short ones. There
+the LSTM gains less than $\rho$, as one thread computes most of the recurrence.
+
+For the GRU the median $\kappa$ is \nGRUKappa, and it always beats padding. This says less about our kernel than about the
+baseline: for every shape in this gate PyTorch's dense GRU was slower than its dense LSTM, although a GRU does less
+arithmetic. The gain shrinks as the hidden size grows.
+
+\subsection{A few dense sequences}
+\begin{figure*}[t]
+\centering
+\includegraphics[width=0.94\textwidth]{cache}
+\caption{\textbf{a}~Simulated L2 read misses per step, divided by the cache lines that the recurrent weights occupy, for
+hidden sizes 64--256 (batch 4, 64 steps, one thread; Callgrind with a 512\,KB, 8-way cache). Both cells jump where
+their weights reach the cache size, at different hidden sizes. \textbf{b}~Measured speedup from sharing each time step,
+one sequence, 32 steps, recurrence only.}
+\label{fig:cache}
+\end{figure*}
+
+\Cref{fig:cache}a tests the cache model. Plotted against the size of the weights, LSTM and GRU fall on one curve. At 484\,KB
+the LSTM reloads \nMissLstmBelow{} of its weight lines per step, at 576\,KB \nMissLstmNear. For the GRU the jump lies between
+432\,KB (\nMissGruNear) and 588\,KB (\nMissGruBeyond). At $H=256$ the LSTM causes \nMissTotal\,million misses where
+\cref{eq:lines} predicts \nMissPredicted\,million for the weights alone. The remainder comes from other data. Below the limit the
+share is not zero, since a real cache is not fully associative.
+
+Sharing each step between cores reduces the weights per core. At $H=256$ (1\,MB) four threads give \nSplitMidFour\x, slightly
+more than four, as the model allows: 256\,KB per core fit. At $H=128$ the weights fit from the start and four threads give only
+\nSplitSmallFour\x, because the barrier weighs more (\cref{fig:cache}b).
+
+With this kernel the LSTM handles one to four dense sequences at inference. The first gate, with $H\le512$, was not passed: three
+shapes with $H\ge384$ missed. There even a quarter of the weights, 576\,KB at $H=384$, exceeds one core's L2 cache. Restricted to $H$ from 64 to 256, and with new shapes, \nDenseRows{} of \nDenseRows{} rows pass
+with \nDenseMin--\nDenseMax\x{} (median \nDenseMed\x), and four more timed right after a PyTorch operation reach
+\nAfterOpMin--\nAfterOpMax\x.
+
+\subsection{Neighbour sampling}
+\begin{table}[t]
+\caption{Sampling and renumbering a multi-hop subgraph, milliseconds per call. PyG: \texttt{pyg\_lib} 0.9.0. The speedup
+is over the faster alternative. Both graphs are random with average degree 30.}
+\label{tab:sampling}
+\centering\scriptsize\setlength{\tabcolsep}{1.7pt}
+\input{generated/table_sampling}
+\end{table}
+\Cref{tab:sampling} compares multi-hop sampling with PyG's native sampler \citep{fey2019pyg,fey2025pyg2} and with
+PyTorch operations. Our CPU kernel is \nPygMin--\nPygMax\x{} faster than PyG, including runs in which it uses one thread.
+DGL \citep{wang2019dgl} is missing because its current PyPI release does not support the PyTorch versions we target. On the GPU, one-hop
+sampling is \nGpuHopMin--\nGpuHopMax\x{} faster than a top-$k$ formulation in PyTorch. For the smaller multi-hop graph,
+sampling on the CPU and copying the result to the GPU is as fast as our GPU kernel.
+
+\subsection{What the bounds say}
+\begin{table}[t]
+\caption{Bounds of \cref{sec:bounds}. ``PyTorch'' is its time in milliseconds, ``ours'' the measured speedup, ``of limit'' the share of the limit that
+PyTorch reaches, and ``possible'' the bound on any speedup (for $2^{12}$ elements it is too weak to matter). For
+Mish the limit is 360\,GB/s of memory bandwidth, for the LSTM \nPeakGflops\,GFLOP/s (8 cores, 32 operations per cycle,
+4.7\,GHz). The LSTM rows are inference with the sequence-parallel kernel of the first gate.}
+\label{tab:bounds}
+\centering\scriptsize\setlength{\tabcolsep}{2.6pt}
+\input{generated/table_bounds}
+\end{table}
+A GPU kernel for Mish was written, tested and rejected (\cref{tab:bounds}). Mish reads and writes four bytes per element. For
+$2^{24}$ elements that takes at least \nMishLow\,ms at the card's nominal bandwidth, and PyTorch needs \nMishTorch\,ms. No
+kernel can gain more than \nMishBest\x, which is below the pass mark. In an earlier run PyTorch was faster still and left
+1.10\x. For smaller tensors the bound decides nothing, and the kernel is simply slower or no faster.
+
+The same calculation kept the dense LSTM open. PyTorch used between 6 and 28\,\% of the peak rate in these
+shapes, so the hardware was not the obstacle, and the row-parallel kernel followed from that.

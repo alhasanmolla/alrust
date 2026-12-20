@@ -1,0 +1,11 @@
+cff-version: 1.2.0
+message: If you use alrust in your work, please cite it.
+type: software
+title: alrust
+abstract: Rust kernels for PyTorch. Packed RNN, LSTM and GRU batches and graph sampling.
+version: 0.1.0
+license: [MIT, Apache-2.0]
+repository-code: https://github.com/alhasanmolla/alrust
+authors:
+  - given-names: Al Hasan
+    family-names: Molla

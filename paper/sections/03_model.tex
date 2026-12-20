@@ -1,0 +1,58 @@
+\section{Cost model}
+\label{sec:model}
+
+\subsection{Gain over padding}
+Let the packed kernel sustain $\pi_p$ flop/s and the dense kernel $\pi_d$. By \cref{eq:work} they need times
+$2gHN(H+I)/\pi_p$ and $2gHBT_1(H+I)/\pi_d$, hence
+\begin{equation}
+S_{\mathrm{pad}}=\rho\,\kappa,\qquad \kappa=\pi_p/\pi_d.
+\label{eq:rhokappa}
+\end{equation}
+Hidden size, length and cell type enter only through $\kappa$. A packed kernel that is exactly as fast per step as
+the dense one gains $\rho$ and nothing more. To reach a factor $s$ it needs $\rho\ge s/\kappa$.
+
+The model assumes that $\pi_p$ does not depend on how the lengths are spread. It must fail when one sequence is much
+longer than the others: then $b_t=1$ for most steps, threads that share work by sequence have nothing to share, and
+$\pi_p$ falls.
+
+\subsection{Work repeated at every step}
+Suppose each step calls a general matrix routine that first packs the $gH^2$ recurrent weights at $q$ weights per second
+and starts and joins its threads in time $f$. The recurrent part then costs
+\begin{equation}
+\begin{aligned}
+t_{\mathrm{step}}&=\sum_{t=1}^{T}\Bigl(\frac{gH^2}{q}+f+\frac{2gH^2b_t}{\pi}\Bigr),\\
+t_{\mathrm{once}}&=\frac{gH^2}{q}+f+\sum_{t=1}^{T}\frac{2gH^2b_t}{\pi}.
+\end{aligned}
+\label{eq:once}
+\end{equation}
+Within a step, packing takes the fraction $\pi/(2qb_t)$ of the multiplication time. The hidden size cancels. The waste is
+largest for small active batches, no matter how large the model is, and packing once removes all but $1/T$ of it.
+
+\subsection{Cache capacity}
+The recurrent weights take $4gH^2$ bytes in \texttt{float32} and are read in the same order at every step. If a
+core's L2 cache holds $C$ bytes and evicts the least recently used line, such a cyclic scan finds almost everything
+while $4gH^2\ll C$ and almost nothing once $4gH^2>C$. Each step then loads
+\begin{equation}
+m=\frac{4gH^2}{64}\ \text{cache lines}
+\label{eq:lines}
+\end{equation}
+again from the slower L3 cache. The switch happens near
+\begin{equation}
+H^\star=\sqrt{C/4g},
+\end{equation}
+that is, $H^\star=181$ for the LSTM and 209 for the GRU with $C=512$\,KB.
+
+Splitting the \emph{rows} of $W_{hh}$ between $P$ cores leaves each with $4gH^2/P$ bytes, so the weights fit again for
+$P\ge4gH^2/C$. Since every core's share of the scan becomes cheaper as well as shorter, the gain can exceed $P$.
+Against it stands one barrier per step, because the next step needs the hidden state of all units.
+
+\subsection{Bounds}
+\label{sec:bounds}
+Before optimising we ask what the hardware permits, in the manner of the roofline model
+\citep{williams2009roofline}. A kernel that moves $D$ bytes and computes $W$ operations cannot finish before
+\begin{equation}
+t_{\min}=\max\left(\frac{D}{\beta},\frac{W}{\Pi}\right)
+\end{equation}
+on a device with bandwidth $\beta$ and peak rate $\Pi$. If the existing library takes $t$, no replacement on the same
+device gains more than $t/t_{\min}$. When this is below the pass mark we label the kernel \bound{} and stop. A large
+value proves nothing: it says that the bound is not the obstacle.

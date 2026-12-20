@@ -1,0 +1,20 @@
+\section{Related work}
+\label{sec:related}
+\paragraph{Recurrent kernels on CPUs.} DeepCPU \citep{zhang2018deepcpu} traced slow RNN serving to poor reuse of data. It
+partitions the weight matrix so that each core's part stays in its private cache, and keeps one parallel region
+open over all steps. Both of our LSTM kernels apply this idea, and we claim no novelty for it. DeepCPU targets
+inference and was compared with the TensorFlow and CNTK of its time. We add packed input with PyTorch's exact
+semantics, gradients, and a comparison that includes padding. On GPUs the corresponding role is played by cuDNN
+\citep{chetlur2014cudnn}, which PyTorch already calls, so \alrust{} has no recurrent GPU kernel.
+
+\paragraph{Matrix multiplication.} Panel packing and cache blocking follow \citet{goto2008anatomy} and
+BLIS \citep{vanzee2015blis}. \citet{smith2014manythreaded} analyse which loop to share between threads. Our choice between
+sequences and hidden units is the same question for a recurrence.
+
+\paragraph{Graph sampling.} SALIENT \citep{kaler2022salient} explored the design space of samplers for PyG and
+reported gains from better hash tables and from replacing a small hash set by an array. It also names fusing sampling
+with subgraph construction among the choices that matter most. Our sampler makes similar choices. We add identical samples on CPU and GPU.
+
+\paragraph{Compilers.} \texttt{torch.compile} \citep{ansel2024pytorch2} speeds up models by fusing operations. In our
+runs it did little for recurrent layers, whose time is spent inside one library call. It is part of the padded baseline for
+one-layer models.

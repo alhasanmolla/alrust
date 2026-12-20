@@ -1,0 +1,22 @@
+\section{Gradients of the packed LSTM}
+\label{app:gradients}
+Back-propagation through time \citep{werbos1990bptt} on packed data needs no mask. Write $\bar V$ for the gradient of the loss
+with respect to $V$, let $Y$ hold all outputs $H_t$, and let $\bar H_{t}$ and $\bar C_t$ start with the incoming gradients of
+the final states in the rows of sequences that end at step $t$. With $i,f,o$ the gate values after the
+sigmoid and $u=\tanh(\tilde c)$, for $t=T,\dots,1$:
+\begin{align*}
+\bar H_t&\leftarrow\bar H_t+\bar Y_t,\\
+\bar C_t&\leftarrow\bar C_t+\bar H_t\odot o\odot(1-\tanh^2 C_t),\\
+\bar Z^{(o)}_t&=\bar H_t\odot\tanh(C_t)\odot o\odot(1-o),\\
+\bar Z^{(i)}_t&=\bar C_t\odot u\odot i\odot(1-i),\\
+\bar Z^{(f)}_t&=\bar C_t\odot C_{t-1}\odot f\odot(1-f),\\
+\bar Z^{(\tilde c)}_t&=\bar C_t\odot i\odot(1-u^2),\\
+\bar C_{t-1}&=\bar C_t\odot f,\qquad \bar H_{t-1}=\bar Z_tW_{hh}.
+\end{align*}
+Only $\bar Z_t W_{hh}$ depends on the order of steps. The remaining products run over all real steps at once:
+\[
+\bar W_{ih}=\bar Z^\top X,\quad \bar W_{hh}=\sum_t\bar Z_t^\top H_{t-1},\quad
+\bar b=\bar Z^\top\mathbf 1,\quad \bar X=\bar ZW_{ih}.
+\]
+Together with the forward pass this gives three products for each weight matrix, hence the factor of three after
+\cref{eq:work}. The implementation is checked against finite differences in \texttt{float64}.

@@ -1,0 +1,16 @@
+\begin{tabular}{@{}lrrrrl@{}}
+\toprule
+Gate & Rows & Min & Med. & Max & Result \\
+\midrule
+LSTM, ragged and small dense & 26/30 & 0.84 & -- & -- & \fail \\
+LSTM, ragged, against padding & 31/32 & 1.25 & -- & -- & \fail \\
+GRU, ragged, against padding & 32/32 & 2.25 & -- & -- & \pass \\
+LSTM, 1--4 dense seq., $H\le512$ & 33/36 & 1.12 & -- & -- & \fail \\
+\midrule
+LSTM, packed, one layer & 60/60 & 1.68 & 4.74 & 64.9 & \pass \\
+GRU, packed, one layer & 60/60 & 2.03 & 5.58 & 76.2 & \pass \\
+LSTM, packed, deeper models & 50/50 & 1.40 & 4.43 & 17.0 & \pass \\
+GRU, packed, deeper models & 50/50 & 1.75 & 4.87 & 23.8 & \pass \\
+LSTM, 1--4 dense seq., $H\le256$ & 41/41 & 1.31 & 1.95 & 2.97 & \pass \\
+\bottomrule
+\end{tabular}

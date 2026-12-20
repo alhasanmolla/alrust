@@ -1,0 +1,20 @@
+\section{Limitations}
+\begin{itemize}
+\item \textbf{One machine.} All timings come from one desktop CPU and one GPU. The gates say nothing about other
+processors. On CPUs where PyTorch uses AVX-512 the LSTM and GRU rules are switched off, and our first trials there
+were mixed.
+\item \textbf{Idle baseline threads.} The packed gates time our kernels after PyTorch's workers have gone to sleep
+(\cref{sec:spin}).
+\item \textbf{The easier baseline.} The packed gates compare with PyTorch's packed route. Over padding, the LSTM passes
+only where there is padding to avoid.
+\item \textbf{Two rows below the mark.} The rule for the dense tanh RNN predates the gates. It includes training with 8
+steps at $H=256$, where the speedup is 1.15--1.33\x. Rust still runs it, and the project does not count it as passed.
+\item \textbf{Memory.} Training the tanh RNN needs up to 1.48\x{} PyTorch's memory. LSTM and GRU need 0.69--0.81\x{}.
+Sampling on the GPU needs 1.09\x{} (\cref{tab:memory}).
+\item \textbf{Scope.} There is no projection layer, second-order gradient, quantised kernel, graph network layer or
+use without PyTorch. Other model families were considered but not built.
+\item \textbf{Microbenchmarks.} We time layers and sampling calls with synthetic data, not the training of a complete
+model. Amdahl's law applies: a layer that takes 40\,\% of a step and becomes three times faster shortens it
+by 27\,\%.
+\item \textbf{No independent replication.} The author of the kernels designed the benchmarks and ran them.
+\end{itemize}

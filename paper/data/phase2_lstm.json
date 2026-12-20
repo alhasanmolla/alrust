@@ -1,0 +1,460 @@
+{
+  "header": "**VERIFIED (local)** 2026-12-19 01:33, `python python/benchmarks/bench_phase2_lstm.py --update-benchmarks`. Windows-10-10.0.19045-SP0, AMD64 Family 25 Model 33 Stepping 0, AuthenticAMD, Python 3.12.10, PyTorch 2.14.1+cu126, 8 threads each, median ms per call.",
+  "rows": [
+    {
+      "group": "variable length",
+      "shape": "32 sequences, len 10-64, H=64",
+      "mode": "inference",
+      "ms": {
+        "alrust": 0.6253214285477172,
+        "eager": 4.000530769050014,
+        "padded": 0.9578276595733614,
+        "compile": 4.213975000008456
+      },
+      "speedup": 1.531736505172829,
+      "note": "",
+      "route": "padded"
+    },
+    {
+      "group": "variable length",
+      "shape": "32 sequences, len 10-64, H=64",
+      "mode": "training",
+      "ms": {
+        "alrust": 1.9807043477751152,
+        "eager": 20.259999999325373,
+        "padded": 3.2844090909003913,
+        "compile": 20.672999999078456
+      },
+      "speedup": 1.6582025957532234,
+      "note": "",
+      "route": "padded"
+    },
+    {
+      "group": "variable length",
+      "shape": "32 sequences, len 10-64, H=128",
+      "mode": "inference",
+      "ms": {
+        "alrust": 1.393739285699017,
+        "eager": 6.25426666677716,
+        "padded": 2.243090000047232,
+        "compile": 5.775033333217531
+      },
+      "speedup": 1.6094043004048861,
+      "note": "",
+      "route": "padded"
+    },
+    {
+      "group": "variable length",
+      "shape": "32 sequences, len 10-64, H=128",
+      "mode": "training",
+      "ms": {
+        "alrust": 4.449939999904018,
+        "eager": 27.567199998884462,
+        "padded": 7.44233333292262,
+        "compile": 29.046799998468487
+      },
+      "speedup": 1.672457006854732,
+      "note": "",
+      "route": "padded"
+    },
+    {
+      "group": "variable length",
+      "shape": "32 sequences, len 10-64, H=256",
+      "mode": "inference",
+      "ms": {
+        "alrust": 4.359600000108393,
+        "eager": 11.402233333986564,
+        "padded": 6.625933333149685,
+        "compile": 10.140700000192737
+      },
+      "speedup": 1.51984891572276,
+      "note": "",
+      "route": "padded"
+    },
+    {
+      "group": "variable length",
+      "shape": "32 sequences, len 10-64, H=256",
+      "mode": "training",
+      "ms": {
+        "alrust": 14.275666665829098,
+        "eager": 43.37400000076741,
+        "padded": 25.518150001516915,
+        "compile": 44.6762999999919
+      },
+      "speedup": 1.787527728046379,
+      "note": "",
+      "route": "padded"
+    },
+    {
+      "group": "variable length",
+      "shape": "16 sequences, len 8 and one 128, H=64",
+      "mode": "inference",
+      "ms": {
+        "alrust": 0.2846124183146505,
+        "eager": 3.8359000001946697,
+        "padded": 1.151662857176104,
+        "compile": 3.6515000002899405
+      },
+      "speedup": 4.046425184100345,
+      "note": "",
+      "route": "padded"
+    },
+    {
+      "group": "variable length",
+      "shape": "16 sequences, len 8 and one 128, H=64",
+      "mode": "training",
+      "ms": {
+        "alrust": 0.8817822222125768,
+        "eager": 29.906400002801092,
+        "padded": 4.789469999741414,
+        "compile": 27.534400000149617
+      },
+      "speedup": 5.431579225677319,
+      "note": "",
+      "route": "padded"
+    },
+    {
+      "group": "variable length",
+      "shape": "16 sequences, len 8 and one 128, H=128",
+      "mode": "inference",
+      "ms": {
+        "alrust": 0.6516645160797541,
+        "eager": 5.844122222495368,
+        "padded": 2.4100894737976457,
+        "compile": 5.548144444522525
+      },
+      "speedup": 3.6983592236940006,
+      "note": "",
+      "route": "padded"
+    },
+    {
+      "group": "variable length",
+      "shape": "16 sequences, len 8 and one 128, H=128",
+      "mode": "training",
+      "ms": {
+        "alrust": 1.6101359999447595,
+        "eager": 34.15859999950044,
+        "padded": 8.56878000049619,
+        "compile": 35.35869999905117
+      },
+      "speedup": 5.321774061812274,
+      "note": "",
+      "route": "padded"
+    },
+    {
+      "group": "variable length",
+      "shape": "256 sequences, len 1-20, H=64",
+      "mode": "inference",
+      "ms": {
+        "alrust": 0.5890000000083371,
+        "eager": 3.0569181819208264,
+        "padded": 1.7550833332885911,
+        "compile": 2.971899999961765
+      },
+      "speedup": 2.979767968189726,
+      "note": "",
+      "route": "padded"
+    },
+    {
+      "group": "variable length",
+      "shape": "256 sequences, len 1-20, H=64",
+      "mode": "training",
+      "ms": {
+        "alrust": 2.8245857143442015,
+        "eager": 11.728800000128103,
+        "padded": 5.819614285428543,
+        "compile": 12.074333333051376
+      },
+      "speedup": 2.0603426038284387,
+      "note": "",
+      "route": "padded"
+    },
+    {
+      "group": "small batch",
+      "shape": "B=1 T=1 H=64",
+      "mode": "inference",
+      "ms": {
+        "alrust": 0.04736372093036554,
+        "eager": 0.15040653060149992,
+        "compile": 0.19456988847699816
+      },
+      "speedup": 3.175564074085915,
+      "note": "",
+      "route": ""
+    },
+    {
+      "group": "small batch",
+      "shape": "B=1 T=1 H=64",
+      "mode": "training",
+      "ms": {
+        "alrust": 0.3573661290154691,
+        "eager": 0.4919659793850985,
+        "compile": 0.5392880434753707
+      },
+      "speedup": 1.3766441177300355,
+      "note": "",
+      "route": ""
+    },
+    {
+      "group": "small batch",
+      "shape": "B=1 T=1 H=128",
+      "mode": "inference",
+      "ms": {
+        "alrust": 0.054456293703758214,
+        "eager": 0.17505265017391378,
+        "compile": 0.1936845849708722
+      },
+      "speedup": 3.214553144696162,
+      "note": "",
+      "route": ""
+    },
+    {
+      "group": "small batch",
+      "shape": "B=1 T=1 H=128",
+      "mode": "training",
+      "ms": {
+        "alrust": 0.39429545458088716,
+        "eager": 0.5819812499794352,
+        "compile": 0.6196290322540952
+      },
+      "speedup": 1.4760029394659064,
+      "note": "",
+      "route": ""
+    },
+    {
+      "group": "small batch",
+      "shape": "B=1 T=1 H=256",
+      "mode": "inference",
+      "ms": {
+        "alrust": 0.07639560878275431,
+        "eager": 0.2092820388356504,
+        "compile": 0.2308989949679428
+      },
+      "speedup": 2.7394511565551416,
+      "note": "",
+      "route": ""
+    },
+    {
+      "group": "small batch",
+      "shape": "B=1 T=1 H=256",
+      "mode": "training",
+      "ms": {
+        "alrust": 0.8073363636371638,
+        "eager": 0.9879500000048816,
+        "compile": 0.9427189189237479
+      },
+      "speedup": 1.1676903969451675,
+      "note": "",
+      "route": ""
+    },
+    {
+      "group": "small batch",
+      "shape": "B=1 T=32 H=64",
+      "mode": "inference",
+      "ms": {
+        "alrust": 0.09668571428413825,
+        "eager": 0.248830952373932,
+        "compile": 0.2723808290137984
+      },
+      "speedup": 2.5736061859425483,
+      "note": "",
+      "route": ""
+    },
+    {
+      "group": "small batch",
+      "shape": "B=1 T=32 H=64",
+      "mode": "training",
+      "ms": {
+        "alrust": 0.4528253333410248,
+        "eager": 0.6975782608619276,
+        "compile": 0.7259287878806583
+      },
+      "speedup": 1.5405018436470255,
+      "note": "",
+      "route": ""
+    },
+    {
+      "group": "small batch",
+      "shape": "B=1 T=32 H=128",
+      "mode": "inference",
+      "ms": {
+        "alrust": 0.22393428570857005,
+        "eager": 0.3206051282037291,
+        "compile": 0.3254349314923038
+      },
+      "speedup": 1.4316929057525711,
+      "note": "",
+      "route": ""
+    },
+    {
+      "group": "small batch",
+      "shape": "B=1 T=32 H=128",
+      "mode": "training",
+      "ms": {
+        "alrust": 0.7271836363625798,
+        "eager": 0.9470895833298224,
+        "compile": 0.9620510204606072
+      },
+      "speedup": 1.3024077220263461,
+      "note": "",
+      "route": ""
+    },
+    {
+      "group": "small batch",
+      "shape": "B=1 T=32 H=256",
+      "mode": "inference",
+      "ms": {
+        "alrust": 0.5994150685170372,
+        "eager": 0.5006510416478704,
+        "compile": 0.5335511363310533
+      },
+      "speedup": 0.835232659209735,
+      "note": "",
+      "route": ""
+    },
+    {
+      "group": "small batch",
+      "shape": "B=1 T=32 H=256",
+      "mode": "training",
+      "ms": {
+        "alrust": 1.5430000000075477,
+        "eager": 1.6642555555908647,
+        "compile": 1.7613370369805057
+      },
+      "speedup": 1.0785842874807026,
+      "note": "",
+      "route": ""
+    },
+    {
+      "group": "small batch",
+      "shape": "B=4 T=32 H=64",
+      "mode": "inference",
+      "ms": {
+        "alrust": 0.18625304879029367,
+        "eager": 0.34144701986340037,
+        "compile": 0.3543083333473381
+      },
+      "speedup": 1.833242580892423,
+      "note": "",
+      "route": ""
+    },
+    {
+      "group": "small batch",
+      "shape": "B=4 T=32 H=64",
+      "mode": "training",
+      "ms": {
+        "alrust": 0.6473351851902273,
+        "eager": 1.00756296295138,
+        "compile": 0.9555411764749271
+      },
+      "speedup": 1.4761149993633202,
+      "note": "",
+      "route": ""
+    },
+    {
+      "group": "small batch",
+      "shape": "B=4 T=32 H=128",
+      "mode": "inference",
+      "ms": {
+        "alrust": 0.2716612612562745,
+        "eager": 0.42086788991182067,
+        "compile": 0.46025679011456955
+      },
+      "speedup": 1.5492377822496766,
+      "note": "",
+      "route": ""
+    },
+    {
+      "group": "small batch",
+      "shape": "B=4 T=32 H=128",
+      "mode": "training",
+      "ms": {
+        "alrust": 0.8919384615112974,
+        "eager": 1.4075999998357684,
+        "compile": 1.4439083333854796
+      },
+      "speedup": 1.5781357801868259,
+      "note": "",
+      "route": ""
+    },
+    {
+      "group": "small batch",
+      "shape": "B=4 T=32 H=256",
+      "mode": "inference",
+      "ms": {
+        "alrust": 0.718777142901672,
+        "eager": 0.7604249999531021,
+        "compile": 0.7732481481744563
+      },
+      "speedup": 1.057942656444666,
+      "note": "",
+      "route": ""
+    },
+    {
+      "group": "small batch",
+      "shape": "B=4 T=32 H=256",
+      "mode": "training",
+      "ms": {
+        "alrust": 1.942793750004057,
+        "eager": 2.5343850000353996,
+        "compile": 2.5818210526363385
+      },
+      "speedup": 1.3045054319482483,
+      "note": "",
+      "route": ""
+    },
+    {
+      "group": "large dense",
+      "shape": "B=32 T=64 H=128",
+      "mode": "inference",
+      "ms": {
+        "alrust": 1.7670312499831198,
+        "eager": 2.2557105263618533,
+        "compile": 2.2821299999122857
+      },
+      "speedup": 1.2765538393185756,
+      "note": "",
+      "route": ""
+    },
+    {
+      "group": "large dense",
+      "shape": "B=32 T=64 H=128",
+      "mode": "training",
+      "ms": {
+        "alrust": 6.596399999883336,
+        "eager": 7.361966666697602,
+        "compile": 7.387780000135535
+      },
+      "speedup": 1.116058254021558,
+      "note": "",
+      "route": ""
+    },
+    {
+      "group": "large dense",
+      "shape": "B=64 T=64 H=256",
+      "mode": "inference",
+      "ms": {
+        "alrust": 11.316649999571382,
+        "eager": 12.858699999924283,
+        "compile": 13.05333333342181
+      },
+      "speedup": 1.1362638236944067,
+      "note": "",
+      "route": ""
+    },
+    {
+      "group": "large dense",
+      "shape": "B=64 T=64 H=256",
+      "mode": "training",
+      "ms": {
+        "alrust": 38.50040000179433,
+        "eager": 44.14109999925131,
+        "compile": 43.939099999988684
+      },
+      "speedup": 1.1412634673390634,
+      "note": "",
+      "route": ""
+    }
+  ],
+  "passed": false
+}

@@ -1,0 +1,23 @@
+name: Speed on your computer
+description: Faster or slower than PyTorch? Both help. All numbers so far come from one machine
+labels: [benchmark]
+body:
+  - type: input
+    id: cpu
+    attributes:
+      label: Processor
+      placeholder: Ryzen 7 7700, 8 cores
+    validations: { required: true }
+  - type: textarea
+    id: result
+    attributes:
+      label: Code and times
+      description: Shapes, alrust time, PyTorch time. Or the output of a script in python/benchmarks
+    validations: { required: true }
+  - type: textarea
+    id: versions
+    attributes:
+      label: Versions
+      description: 'Output of: python -c "import alrust, torch, platform; print(alrust.__version__, torch.__version__, torch.backends.cpu.get_cpu_capability(), platform.platform())"'
+      render: text
+    validations: { required: true }

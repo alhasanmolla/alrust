@@ -1,0 +1,24 @@
+\section{Introduction}
+Recurrent networks remain in use where data arrive as streams or as short, uneven sequences. Uneven lengths are awkward
+for a batch. Padding every sequence to the longest one lets a framework use its fastest dense kernel, but it computes
+steps that do not exist, and the final state it returns belongs to the padding. Packing keeps only the real steps. In
+PyTorch \citep{paszke2019pytorch,ansel2024pytorch2} the packed route is correct but slow on a CPU: in our measurements
+it loses to the padded one for nearly every LSTM batch, although it does less arithmetic.
+
+A faster packed kernel is therefore easy to motivate and easy to oversell. Compared with PyTorch's packed route, almost
+any careful implementation looks excellent. Compared with padding, the gain may vanish. This paper separates the two
+questions and makes three contributions.
+
+\begin{itemize}
+\item \textbf{A cost model} (\cref{sec:model}) with three testable parts: the gain over padding is $\rho\kappa$;
+re-packing weights and forking threads at every step costs a share that depends on the batch and not on the hidden
+size; and one core stops scaling when the recurrent weights outgrow its L2 cache, at a hidden size the model predicts.
+\item \textbf{A way of testing speed claims} (\cref{sec:method}). A rule says which inputs the new kernel handles. The
+rule, the shapes and the pass mark are fixed before the reference machine runs them, every shape must pass, and a
+rule narrowed after a failure is tested again on new shapes. Failures are kept.
+\item \textbf{\alrust} (\cref{sec:system}), a library of Rust kernels for RNN, LSTM and GRU layers, three activations,
+and neighbour sampling, with gradients and PyTorch-compatible modules. Inputs outside a tested rule go to PyTorch.
+\end{itemize}
+
+The individual kernel techniques are known (\cref{sec:related}). What we add is their combination for packed
+sequences with gradients, measured against a current PyTorch, and a plain account of where it does not help.

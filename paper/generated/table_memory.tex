@@ -1,0 +1,16 @@
+\begin{tabular}{@{}llrrr@{}}
+\toprule
+Workload & Kind & Ours (MB) & PyTorch (MB) & Ratio \\
+\midrule
+RNN dense B=64 T=64 H=256 & RSS & 59.7 & 40.3 & 1.48 \\
+RNN 64 seq, len 16--128, H=256 & RSS & 48.0 & 38.0 & 1.26 \\
+LSTM 64 seq, len 16--128, H=128 & RSS & 52.6 & 75.2 & 0.70 \\
+LSTM 64 seq, len 16--128, H=256 & RSS & 80.5 & 113.0 & 0.71 \\
+GRU 64 seq, len 16--128, H=128 & RSS & 53.8 & 66.7 & 0.81 \\
+GRU 64 seq, len 16--128, H=256 & RSS & 80.6 & 116.1 & 0.69 \\
+LSTM 2 layers, both directions, 64 seq, len 16--128, H=128 & RSS & 125.2 & 163.3 & 0.77 \\
+GRU 2 layers, both directions, 64 seq, len 16--128, H=128 & RSS & 121.0 & 157.0 & 0.77 \\
+Sampling, $10^6$ nodes, 1024 seeds, [15, 10, 5] & RSS & 78.9 & 99.1 & 0.80 \\
+Sampling, $10^6$ nodes, 1024 seeds, [15, 10, 5] & VRAM & 71.5 & 65.7 & 1.09 \\
+\bottomrule
+\end{tabular}

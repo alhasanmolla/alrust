@@ -1,0 +1,29 @@
+\section{How speed is tested}
+\label{sec:method}
+\paragraph{Gate.} All LSTM and GRU claims in this paper come from gates. The tanh RNN, the activations and the sampling kernels are
+older; for them 1.3\x{} was checked row by row, without such a fixed list. A gate consists of a routing rule, a list of benchmark shapes inside it and a pass mark of 1.3\x. All
+three are written down before the reference machine runs the gate. The shapes include the edges of the rule.
+\emph{Every} shape must reach the mark against the fastest alternative named in the gate. One miss and the gate is not
+passed. If the rule is then narrowed, the new rule gets a new gate with shapes that no earlier one used, because
+choosing a rule after seeing the data and testing it on the same data would prove nothing. Passing by luck is
+unlikely: if $m$ shapes each had an even chance or less of reaching the mark, independently, all would do so with
+probability at most $2^{-m}$. The shapes of a gate are not independent in practice, so this is a guide and not a
+significance level.
+
+\paragraph{Baseline.} For a packed batch the gate compares with PyTorch's packed route, since that is what the batch
+would otherwise run. We also measure padding with the dense kernel, plain and with \texttt{torch.compile}, and report it in
+full (\cref{sec:padding}), since a user may be free to pad.
+
+\paragraph{Timing.} Each contender runs in three blocks that alternate with the others. We report the median time per call.
+Both libraries use eight threads. Building the \texttt{PackedSequence} is not timed, for either side. Before each of our
+blocks the benchmark waits 210\,ms, until PyTorch's worker threads have stopped spinning. \emph{This favours our kernels}
+in programs that alternate between the two libraries. \Cref{sec:spin} measures the difference.
+
+\paragraph{Correctness.} Results are compared with a NumPy implementation in \texttt{float64}, with PyTorch, and with
+finite differences through \texttt{gradcheck}. On the reference machine 312 Python tests and 32 Rust tests pass. For
+\texttt{float32}, outputs agree with PyTorch within tolerances of $10^{-5}$ to $2\times10^{-5}$.
+
+\paragraph{Machines.} Every time in this paper, except in \cref{tab:backends}, comes from one \emph{reference machine}:
+Ryzen 7 5800X (8 cores, 512\,KB L2 each, AVX2), GeForce RTX 3060 12\,GB, Windows 10, Python 3.12, PyTorch 2.14.1 with CUDA
+12.6. \Cref{tab:backends} and the simulated cache counts come from a two-core Linux development server. Callgrind
+\citep{nethercote2007valgrind} counts are not times and hardly vary between machines.

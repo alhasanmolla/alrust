@@ -1,0 +1,9 @@
+{
+ "note": "Gates whose raw JSON was overwritten by later runs. Copied from the tables and text of BENCHMARKS.md and RESEARCH_LOG.md, reference machine, VERIFIED (local).",
+ "rows": [
+  {"gate": "LSTM, ragged and small dense", "passed": 26, "rows": 30, "low": 0.84, "source": "BENCHMARKS.md, Phase 2"},
+  {"gate": "LSTM, ragged, against padding", "passed": 31, "rows": 32, "low": 1.25, "source": "BENCHMARKS.md, Earlier gate, against padding"},
+  {"gate": "GRU, ragged, against padding", "passed": 32, "rows": 32, "low": 2.25, "source": "DECISIONS.md, Variable-length LSTM and GRU"},
+  {"gate": "LSTM, 1--4 dense seq., $H\\le512$", "passed": 33, "rows": 36, "low": 1.12, "source": "BENCHMARKS.md, First attempt, hidden size up to 512"}
+ ]
+}

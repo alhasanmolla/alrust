@@ -1,0 +1,61 @@
+% SPDX-License-Identifier: MIT OR Apache-2.0
+% Build: make   (or: latexmk -pdf main.tex)
+\pdfinfoomitdate=1
+\documentclass[10pt,twocolumn]{article}
+\usepackage[T1]{fontenc}
+\usepackage[utf8]{inputenc}
+\usepackage{amsmath,amssymb}
+\usepackage{mathptmx}
+\usepackage[scaled=0.9]{helvet}
+\usepackage[letterpaper,margin=0.85in,columnsep=0.28in]{geometry}
+\usepackage{microtype}
+\usepackage{amsthm}
+\usepackage{booktabs}
+\usepackage{graphicx}
+\usepackage{enumitem}
+\usepackage[ruled,vlined,linesnumbered]{algorithm2e}
+\usepackage[numbers,sort&compress]{natbib}
+\usepackage{xcolor}
+\usepackage[hidelinks]{hyperref}
+\usepackage[nameinlink,capitalise]{cleveref}
+
+\newtheorem{proposition}{Proposition}
+\setlist{nosep,leftmargin=1.2em}
+\graphicspath{{generated/}}
+\newcommand{\alrust}{\textsf{alrust}}
+\newcommand{\pass}{passed}
+\newcommand{\fail}{\textbf{missed}}
+\newcommand{\bound}{bound}
+\newcommand{\notadopted}{rejected}
+\newcommand{\open}{open}
+\newcommand{\R}{\mathbb{R}}
+\newcommand{\x}{$\times$}
+\input{generated/numbers}
+\hypersetup{pdftitle={When Is a Packed Recurrent Kernel Worth It?},pdfauthor={Al Hasan Molla}}
+
+\title{\textbf{When Is a Packed Recurrent Kernel Worth It?\\
+\large A Cost Model, Fixed-in-Advance Speed Gates, and a Rust Library for PyTorch}}
+\author{Al Hasan Molla}
+\date{}
+
+\emergencystretch=1em
+\begin{document}
+\maketitle
+\input{sections/00_abstract}
+\input{sections/01_introduction}
+\input{sections/02_background}
+\input{sections/03_model}
+\input{sections/04_system}
+\input{sections/05_method}
+\input{sections/06_results}
+\input{sections/07_ablations}
+\input{sections/08_limits}
+\input{sections/09_related}
+\input{sections/10_conclusion}
+\bibliographystyle{plainnat}
+\bibliography{refs}
+\appendix
+\input{sections/A_gradients}
+\input{sections/B_reproduce}
+\input{sections/C_tables}
+\end{document}

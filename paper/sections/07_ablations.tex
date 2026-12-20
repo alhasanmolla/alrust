@@ -1,0 +1,32 @@
+\section{Ablations}
+\begin{table}[t]
+\caption{Matrix back ends for the tanh RNN forward pass, median microseconds (Criterion). \emph{Two-core development
+server, not the reference machine.} ``Prep.'' uses pre-transposed weights.}
+\label{tab:backends}
+\centering\scriptsize\setlength{\tabcolsep}{3pt}
+\input{generated/table_backends}
+\end{table}
+\paragraph{Own micro-kernel or a library.} The portable path of \alrust{} uses the Rust crates \texttt{faer} and
+\texttt{matrixmultiply}. \Cref{tab:backends} compares them with the packed-once AVX2 engine. With a single sequence,
+\texttt{matrixmultiply}, which packs at every call, is several times slower, as \cref{eq:once} suggests. The advantage over
+the best library varies between 1.09\x{} and 1.44\x{} here, and which library is best depends on the shape.
+
+\paragraph{Fusing sampling steps.} Sampling all hops in one call, instead of our own one-hop kernel followed by
+\texttt{torch.unique}, gives \nFuseHopSmall\x{} on the smaller graph and \nFuseHopLarge\x{} on the larger.
+
+\paragraph{Skipping the packed format.} The tanh RNN also accepts concatenated sequences directly. Compared with building a
+\texttt{PackedSequence} and using our own packed kernel, this saves a factor of \nFuseJaggedMin--\nFuseJaggedMax, most for many
+short sequences, where the bookkeeping outweighs the arithmetic.
+
+\paragraph{Routing.} Over 96 random activation calls, total time relative to always choosing the faster library is
+\nRouteTorch{} for PyTorch alone, \nRouteRust{} for Rust alone and \nRouteTable{} for the built-in table. The table was tuned on
+the machine that produced these numbers, so this is its best case.
+
+\subsection{Competing thread pools}
+\label{sec:spin}
+PyTorch's OpenMP workers keep spinning for up to 200\,ms after each parallel operation. A Rust kernel that starts in
+this period competes with them. For a tanh RNN with $B=64$, $T=64$ and $H=256$ the time rises from \nSpinAlone\,ms alone to
+\nSpinAfter\,ms right after a PyTorch operation. Turning the spinning off gives \nNoSpinAlone\,ms and \nNoSpinAfter\,ms.
+But it makes a small PyTorch operation \nNoSpinCost\x{} slower, as its workers must be woken each time. The library
+therefore leaves the setting alone and offers it as an option. In this worst case the speedups of \cref{tab:gates} would
+shrink by a factor of up to about 1.8.

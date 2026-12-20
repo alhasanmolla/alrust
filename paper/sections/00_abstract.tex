@@ -1,0 +1,16 @@
+\begin{abstract}
+Batches of sequences with different lengths can be padded, which wastes work, or packed, which avoids the waste but
+in PyTorch runs through a much slower route. We ask when a dedicated packed kernel pays off on a desktop CPU. A
+simple model predicts the speedup over padding as $S=\rho\kappa$: the padding ratio $\rho$ times the ratio $\kappa$ of
+the two kernels' speeds per real time step. For our LSTM kernel the median $\kappa$ is \nLSTMKappa, so it has almost
+nothing to offer a batch with little padding, and the measurements agree: with under 5\,\% padding it reaches 1.3\x{}
+over a padded LSTM in only \nLittlePass{} of \nLittleRows{} cases. Against PyTorch's packed route, which is what a
+\texttt{PackedSequence} really runs, the same kernel is \nLSTMMin--\nLSTMMax\x{} faster (median \nLSTMMed\x), and the
+GRU \nGRUMin--\nGRUMax\x{} (median \nGRUMed\x). A cache model places a second limit: simulated misses jump
+as the recurrent weights outgrow the core's 512\,KB L2 cache, for LSTM and GRU alike, and sharing each time step
+between four cores then runs \nSplitMidFour\x{} faster than one core at hidden size 256. The kernels, together with CPU and GPU neighbour
+sampling, form \alrust, a Rust library with drop-in PyTorch modules. For the LSTM and GRU, where the library uses
+a new kernel is decided by a rule and a set of shapes fixed before measuring, all of which must reach 1.3\x. We report the three gates that were not passed, workloads
+that need more memory than PyTorch, and a GPU kernel for which a bandwidth bound rules out
+success. All timings come from one machine.
+\end{abstract}

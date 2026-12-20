@@ -1,0 +1,135 @@
+{
+ "tool": "valgrind-3.22.0",
+ "l2_bytes": 524288,
+ "batch": 4,
+ "rows": [
+  {
+   "kernel": "lstm",
+   "hidden": 64,
+   "weight_bytes": 65536,
+   "instructions": 14464447,
+   "l2_read_misses": 3819,
+   "steps": 256
+  },
+  {
+   "kernel": "lstm",
+   "hidden": 96,
+   "weight_bytes": 147456,
+   "instructions": 29270687,
+   "l2_read_misses": 39406,
+   "steps": 256
+  },
+  {
+   "kernel": "lstm",
+   "hidden": 128,
+   "weight_bytes": 262144,
+   "instructions": 49509132,
+   "l2_read_misses": 258633,
+   "steps": 256
+  },
+  {
+   "kernel": "lstm",
+   "hidden": 160,
+   "weight_bytes": 409600,
+   "instructions": 74949996,
+   "l2_read_misses": 428365,
+   "steps": 256
+  },
+  {
+   "kernel": "lstm",
+   "hidden": 176,
+   "weight_bytes": 495616,
+   "instructions": 89681265,
+   "l2_read_misses": 1004542,
+   "steps": 256
+  },
+  {
+   "kernel": "lstm",
+   "hidden": 192,
+   "weight_bytes": 589824,
+   "instructions": 105745385,
+   "l2_read_misses": 2807619,
+   "steps": 256
+  },
+  {
+   "kernel": "lstm",
+   "hidden": 224,
+   "weight_bytes": 802816,
+   "instructions": 141881812,
+   "l2_read_misses": 3809442,
+   "steps": 256
+  },
+  {
+   "kernel": "lstm",
+   "hidden": 256,
+   "weight_bytes": 1048576,
+   "instructions": 183382477,
+   "l2_read_misses": 4959844,
+   "steps": 256
+  },
+  {
+   "kernel": "gru",
+   "hidden": 64,
+   "weight_bytes": 49152,
+   "instructions": 10974407,
+   "l2_read_misses": 3342,
+   "steps": 256
+  },
+  {
+   "kernel": "gru",
+   "hidden": 96,
+   "weight_bytes": 110592,
+   "instructions": 21990313,
+   "l2_read_misses": 23531,
+   "steps": 256
+  },
+  {
+   "kernel": "gru",
+   "hidden": 128,
+   "weight_bytes": 196608,
+   "instructions": 37248222,
+   "l2_read_misses": 113480,
+   "steps": 256
+  },
+  {
+   "kernel": "gru",
+   "hidden": 160,
+   "weight_bytes": 307200,
+   "instructions": 56267642,
+   "l2_read_misses": 315242,
+   "steps": 256
+  },
+  {
+   "kernel": "gru",
+   "hidden": 176,
+   "weight_bytes": 371712,
+   "instructions": 67295872,
+   "l2_read_misses": 385622,
+   "steps": 256
+  },
+  {
+   "kernel": "gru",
+   "hidden": 192,
+   "weight_bytes": 442368,
+   "instructions": 79312280,
+   "l2_read_misses": 549436,
+   "steps": 256
+  },
+  {
+   "kernel": "gru",
+   "hidden": 224,
+   "weight_bytes": 602112,
+   "instructions": 106358372,
+   "l2_read_misses": 2850179,
+   "steps": 256
+  },
+  {
+   "kernel": "gru",
+   "hidden": 256,
+   "weight_bytes": 786432,
+   "instructions": 137420988,
+   "l2_read_misses": 3712103,
+   "steps": 256
+  }
+ ]
+}

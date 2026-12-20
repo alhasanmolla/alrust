@@ -1,0 +1,24 @@
+\begin{tabular}{@{}llrrrr@{}}
+\toprule
+Op & Shape & Ours & Candle & Burn & Over best \\
+\midrule
+RNN & B=1 T=1 H=64 & 0.001 & 0.019 & 0.007 & 12.5 \\
+RNN & B=1 T=32 H=64 & 0.011 & 0.328 & 0.174 & 15.7 \\
+RNN & dense B=16 T=32 H=128 & 0.180 & 1.420 & 1.376 & 7.66 \\
+RNN & dense B=64 T=64 H=256 & 1.900 & 21.577 & 29.282 & 11.4 \\
+RNN & ragged B=16 (one 128, fifteen 8) H=64 & 0.063 & 2.698 & 2.048 & 32.3 \\
+RNN & ragged B=32 len 10--128 H=128 & 0.532 & 9.555 & 10.466 & 18.0 \\
+\midrule
+SiLU & 4096 elements & 0.002 & 0.014 & 0.028 & 6.52 \\
+SiLU & 65536 elements & 0.032 & 0.093 & 0.435 & 2.96 \\
+SiLU & 1048576 elements & 0.616 & 1.021 & 7.493 & 1.66 \\
+\midrule
+GELU & 4096 elements & 0.003 & 0.055 & 0.058 & 16.5 \\
+GELU & 65536 elements & 0.037 & 0.329 & 0.928 & 8.99 \\
+GELU & 1048576 elements & 0.599 & 2.704 & 15.175 & 4.51 \\
+\midrule
+Mish & 4096 elements & 0.002 & 0.063 & 0.088 & 26.2 \\
+Mish & 65536 elements & 0.033 & 0.573 & 1.416 & 17.6 \\
+Mish & 1048576 elements & 0.576 & 5.666 & 22.963 & 9.83 \\
+\bottomrule
+\end{tabular}

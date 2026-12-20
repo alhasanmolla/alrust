@@ -1,0 +1,27 @@
+# Optional: `pip install pre-commit` and `pre-commit install` run these checks before every commit.
+repos:
+  - repo: local
+    hooks:
+      - id: license-headers
+        name: licence line in every source file
+        entry: python scripts/license_headers.py
+        language: system
+        pass_filenames: false
+      - id: cargo-fmt
+        name: cargo fmt
+        entry: cargo fmt --all -- --check
+        language: system
+        types: [rust]
+        pass_filenames: false
+      - id: ruff
+        name: ruff
+        entry: python -m ruff check python scripts examples paper
+        language: system
+        types: [python]
+        pass_filenames: false
+      - id: paper
+        name: numbers of the paper match its data
+        entry: python paper/make_assets.py --check
+        language: system
+        files: ^paper/
+        pass_filenames: false
