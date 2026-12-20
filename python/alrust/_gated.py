@@ -3,7 +3,10 @@
 
 from __future__ import annotations
 
+import sys
 from collections.abc import Callable
+from collections.abc import Iterator
+from contextlib import contextmanager
 from typing import Any
 
 import torch
@@ -18,6 +21,16 @@ from ._device import resolve_device_mode
 Steps = tuple[int, int] | torch.Tensor
 # One layer in one direction: (x, states, weights, steps) -> (y, *final states)
 Kernel = Callable[[torch.Tensor, list[torch.Tensor], list[Any], Steps], tuple[torch.Tensor, ...]]
+
+
+@contextmanager
+def native_rnn_fallback() -> Iterator[None]:
+    """Keep PyTorch's native RNN fallback usable on macOS."""
+    if sys.platform != "darwin":
+        yield
+        return
+    with torch.backends.mkldnn.flags(enabled=False):
+        yield
 
 
 def check_supported(module: nn.RNNBase) -> None:

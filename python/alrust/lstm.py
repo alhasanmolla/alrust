@@ -93,7 +93,10 @@ class AlRustLSTM(nn.LSTM):
         self, input: torch.Tensor | PackedSequence, hx: State | None = None
     ) -> tuple[torch.Tensor | PackedSequence, State]:
         out = _gated.run(self, input, hx, 2, _kernel)
-        return super().forward(input, hx) if out is None else out
+        if out is not None:
+            return out
+        with _gated.native_rnn_fallback():
+            return super().forward(input, hx)
 
 
 def _kernel(

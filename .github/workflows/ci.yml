@@ -93,10 +93,9 @@ jobs:
             numpy-spec: "numpy>=2.5"
           - os: macos-15
             python-version: "3.12"
-            # On macOS, PyTorch MKLDNN can fail to create short-sequence LSTM
-            # primitives: https://github.com/pytorch/pytorch/issues/210121
-            # The pytest fixture in python/tests/conftest.py disables MKLDNN.
-            torch-spec: "torch==2.14.0"
+            # PyTorch's native macOS fallback disables MKLDNN for LSTM/GRU via
+            # alrust; see python/alrust/_gated.py.
+            torch-spec: "torch>=2.14"
             numpy-spec: "numpy>=2.5"
           - os: windows-latest
             python-version: "3.12"
