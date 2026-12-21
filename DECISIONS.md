@@ -241,5 +241,43 @@ pass**; the shipped rule is then "`float32` on CPUs where PyTorch reports AVX2, 
 (`router.SCAN_CAPABILITIES`). One miss and the layer is not adopted as it is: a narrower rule may follow, but only with a
 second run on new shapes, as for the dense LSTM. `float64` and other CPUs run the PyTorch loop until measured.
 
+*The decision now uses the tiered gate below (amended 2026-12-22, before the gate run). This pass mark is still reported beside it.*
+
 **Not built in B1** (reasons in AUDIT_MATRIX.md): Jordan RNN, peephole LSTM, CIFG, LayerNorm LSTM, MGU, xLSTM, RWKV,
 RetNet, TCN, WaveNet. A projection LSTM (`proj_size`) no longer raises an error: it runs in PyTorch.
+
+## Batch B1, tiered gate
+
+Amended on 2026-12-22, **after** a server trial of all 420 rows (information only, RESEARCH_LOG.md R6) and **before** the gate
+run on the reference machine. The project owner set the new policy; it applies to B1 and to every later decision. Decisions made
+for 0.1.0 keep their 1.30x rule, and their numbers stay as measured.
+
+**Why this is written down.** The trial informed the change: of its 25 rows below 1.30x, 15 are at 1.15x or above. The rows
+and shapes above are unchanged, and the method below is fixed now, before the run that decides.
+
+**Timing.** Each contender (alrust, the PyTorch loop, and for dense input up to 128 steps the compiled loop) is timed in
+50 runs, interleaved in 5 rounds of 10; a run repeats the call until it lasts at least 2 ms. For p50 and for p95 the baseline
+is the fastest PyTorch contender at that percentile. s = min(p50 speedup, p95 speedup).
+
+**Significance.** One-sided bootstrap, 2000 resamples of each contender's 50 runs, seed fixed per row: the win is significant
+when the 5th percentile of both the p50 and the p95 speedup is above 1.00.
+
+**Correctness.** Before timing, the gate script runs `torch.autograd.gradcheck` in `float64` through Rust (dense and packed)
+and compares Rust with the PyTorch loop in `float32` (output and all gradients, relative difference at most 1e-4). If either
+fails, every row of that layer is `DELEGATE`.
+
+**Tiers, per row:**
+
+| Tier | Condition | Meaning |
+| :--- | :--- | :--- |
+| `HERO` | s >= 1.30, significant | May be adopted, and may be shown in BENCHMARKS.md, README.md and the paper |
+| `ADOPT` | 1.15 <= s < 1.30, significant | May be adopted. Not a headline number |
+| `CANDIDATE_LOW_MARGIN` | 1.02 <= s < 1.15, significant | Not adopted. `UNVERIFIED`, to be checked again on the target machine (AVX2 Ryzen, or GPU) |
+| `DELEGATE` | s < 1.02, or not significant, or a failed check | PyTorch |
+
+The end-to-end alternative of the hero tier (1.05x on a whole training step) has no benchmark yet; no B1 row uses it.
+
+**What the run decides, and what it does not.** The gate run reports tiers per row and, beside them, the original rule (1.30x on
+p50 in all 60 rows). It does not change routing: `router.SCAN_CAPABILITIES` stays empty until the owner chooses, from the
+pasted summary, which rows Rust takes. That routing rule is then written here before it ships. Rust may only take rows that
+are `HERO` or `ADOPT`; a rule drawn by shape must leave out every `CANDIDATE_LOW_MARGIN` and `DELEGATE` row inside its range.

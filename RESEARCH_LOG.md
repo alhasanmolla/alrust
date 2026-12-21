@@ -208,7 +208,11 @@ projection takes 66 % of the Rust layer's time (61 % at `T=128`), so even a free
 `T=128, B=64, H=256` the Rust loop alone is only 1.1x faster than PyTorch's. A likely reason, not yet measured: at that size
 both are limited by memory traffic, and both read and write the same data.
 
-**What follows.** Under the rule in DECISIONS.md a layer needs all 60 rows. If the reference machine looks like this
-server, no layer passes as it is. A narrower rule (all training rows; inference only below some size of `B x H`) would need
-to be written down first and checked on new shapes, as for the dense LSTM. That decision waits for the gate. Until then the
-layers run their PyTorch loops.
+**What follows.** Under the original rule a layer needs all 60 rows at 1.30x; if the reference machine looks like this
+server, no layer passes it. The owner has since set a tiered gate (DECISIONS.md, "Batch B1, tiered gate"), written after this
+trial and before the gate run. Sorted by its thresholds, this trial's medians give 395 `HERO`, 15 `ADOPT`, 9
+`CANDIDATE_LOW_MARGIN` and 1 `DELEGATE` row (0.84x, MinGRU dense `T=16, B=64, H=256` inference). That sorting is only
+indicative: the trial has no p95 and no significance test, and a smoke test of the new script on the same server put two
+large-batch inference rows at `DELEGATE` (MinGRU `T=16, B=64, H=256`, dense 1.26x / 1.13x and packed 1.07x / 0.82x on p50 /
+p95, neither significant on p95). Large-batch inference stays the weak spot. Which rows Rust takes is decided after the gate
+run, from its tiers. Until then the layers run their PyTorch loops.

@@ -9,6 +9,12 @@ built and tested with its gate still to run. `MISSING`: no code, and no stub in 
 operation works, not measurements; a "candidate" has a reason for Rust (a to f, DECISIONS.md) and no
 measurement yet.
 
+Speed gates: decisions for 0.1.0 used 1.30x. From B1 on, the tiered gate of DECISIONS.md
+("Batch B1, tiered gate") applies: `HERO` (>= 1.30x), `ADOPT` (1.15x to 1.29x),
+`CANDIDATE_LOW_MARGIN` (1.02x to 1.14x, not adopted, `UNVERIFIED` until checked again on the target
+machine) and `DELEGATE`, on p50 and p95 of 50 runs with a significant win. A row becomes `COMPLETE`
+only for what reached `ADOPT` or better.
+
 ## Steps 0 to 6, 14 and 15
 
 | Requirement | Status | Evidence | Note |
@@ -186,15 +192,15 @@ measurement yet.
 | xLSTM (sLSTM/mLSTM) | — | b, c | `MISSING` | — | — | — | Not built in B1: matrix-valued state per head; chunked PyTorch forms are matrix products. Candidate for B=1 decoding only |
 | GRU | — | a | `COMPLETE` | `python/alrust/gru.py`, `crates/alrust-core/src/gru.rs` | `python/tests/test_lstm.py`, `test_gated_routing.py` | BENCHMARKS.md: packed and dense gates | Keep; dense GRU has no gate yet (ROADMAP) |
 | MGU | — | b | `MISSING` | — | — | — | Not built in B1: a matrix recurrence each, so a new kernel like `native_lstm.rs`; little demand. Candidate after the B1 gate |
-| IndRNN | — | a, b | `PARTIAL` | `python/alrust/cells.py`, `crates/alrust-core/src/cells.rs` | `python/tests/test_cells.py`, `crates/alrust-core/tests/cells_tests.rs` | `python/benchmarks/bench_b1_scan.py`; gate not run on the reference machine | B1 built; speed gate pending (`bench_b1_scan.py` on the Ryzen) |
-| QRNN | — | a, b | `PARTIAL` | `python/alrust/cells.py`, `crates/alrust-core/src/cells.rs` | `python/tests/test_cells.py`, `crates/alrust-core/tests/cells_tests.rs` | `python/benchmarks/bench_b1_scan.py`; gate not run on the reference machine | B1 built; speed gate pending (`bench_b1_scan.py` on the Ryzen) |
-| SRU (Simple Recurrent Unit) | — | a, b | `PARTIAL` | `python/alrust/cells.py`, `crates/alrust-core/src/cells.rs` | `python/tests/test_cells.py`, `crates/alrust-core/tests/cells_tests.rs` | `python/benchmarks/bench_b1_scan.py`; gate not run on the reference machine | B1 built; speed gate pending (`bench_b1_scan.py` on the Ryzen) |
-| LRU (Linear Recurrent Unit) | — | a, b | `PARTIAL` | `python/alrust/cells.py` `LRU`, `scan.rs` `complex_scan_columns_*` | `python/tests/test_cells.py`, `crates/alrust-core/tests/cells_tests.rs` | `python/benchmarks/bench_b1_scan.py`; gate not run on the reference machine | B1 built; speed gate pending (`bench_b1_scan.py` on the Ryzen) |
-| minGRU | — | a, b | `PARTIAL` | `python/alrust/cells.py`, `crates/alrust-core/src/cells.rs` | `python/tests/test_cells.py`, `crates/alrust-core/tests/cells_tests.rs` | `python/benchmarks/bench_b1_scan.py`; gate not run on the reference machine | B1 built; speed gate pending (`bench_b1_scan.py` on the Ryzen) |
-| minLSTM | — | a, b | `PARTIAL` | `python/alrust/cells.py`, `crates/alrust-core/src/cells.rs` | `python/tests/test_cells.py`, `crates/alrust-core/tests/cells_tests.rs` | `python/benchmarks/bench_b1_scan.py`; gate not run on the reference machine | B1 built; speed gate pending (`bench_b1_scan.py` on the Ryzen) |
+| IndRNN | — | a, b | `PARTIAL` | `python/alrust/cells.py`, `crates/alrust-core/src/cells.rs` | `python/tests/test_cells.py`, `crates/alrust-core/tests/cells_tests.rs` | `python/benchmarks/bench_b1_scan.py` (tiered gate); not run on the reference machine | B1 built; tiered gate pending on the Ryzen, then a routing rule (DECISIONS.md) |
+| QRNN | — | a, b | `PARTIAL` | `python/alrust/cells.py`, `crates/alrust-core/src/cells.rs` | `python/tests/test_cells.py`, `crates/alrust-core/tests/cells_tests.rs` | `python/benchmarks/bench_b1_scan.py` (tiered gate); not run on the reference machine | B1 built; tiered gate pending on the Ryzen, then a routing rule (DECISIONS.md) |
+| SRU (Simple Recurrent Unit) | — | a, b | `PARTIAL` | `python/alrust/cells.py`, `crates/alrust-core/src/cells.rs` | `python/tests/test_cells.py`, `crates/alrust-core/tests/cells_tests.rs` | `python/benchmarks/bench_b1_scan.py` (tiered gate); not run on the reference machine | B1 built; tiered gate pending on the Ryzen, then a routing rule (DECISIONS.md) |
+| LRU (Linear Recurrent Unit) | — | a, b | `PARTIAL` | `python/alrust/cells.py` `LRU`, `scan.rs` `complex_scan_columns_*` | `python/tests/test_cells.py`, `crates/alrust-core/tests/cells_tests.rs` | `python/benchmarks/bench_b1_scan.py` (tiered gate); not run on the reference machine | B1 built; tiered gate pending on the Ryzen, then a routing rule (DECISIONS.md) |
+| minGRU | — | a, b | `PARTIAL` | `python/alrust/cells.py`, `crates/alrust-core/src/cells.rs` | `python/tests/test_cells.py`, `crates/alrust-core/tests/cells_tests.rs` | `python/benchmarks/bench_b1_scan.py` (tiered gate); not run on the reference machine | B1 built; tiered gate pending on the Ryzen, then a routing rule (DECISIONS.md) |
+| minLSTM | — | a, b | `PARTIAL` | `python/alrust/cells.py`, `crates/alrust-core/src/cells.rs` | `python/tests/test_cells.py`, `crates/alrust-core/tests/cells_tests.rs` | `python/benchmarks/bench_b1_scan.py` (tiered gate); not run on the reference machine | B1 built; tiered gate pending on the Ryzen, then a routing rule (DECISIONS.md) |
 | RWKV variants | — | b, c | `MISSING` | — | — | — | Not built in B1: matrix-valued state per head; chunked PyTorch forms are matrix products. Candidate for B=1 decoding only |
 | RetNet | — | b, c | `MISSING` | — | — | — | Not built in B1: matrix-valued state per head; chunked PyTorch forms are matrix products. Candidate for B=1 decoding only |
-| Griffin/Hawk (RG-LRU) | — | a, b | `PARTIAL` | `python/alrust/cells.py` `RGLRU` | `python/tests/test_cells.py`, `crates/alrust-core/tests/cells_tests.rs` | `python/benchmarks/bench_b1_scan.py`; gate not run on the reference machine | B1 built the RG-LRU layer only; the Hawk/Griffin blocks (conv, gating, attention) are models |
+| Griffin/Hawk (RG-LRU) | — | a, b | `PARTIAL` | `python/alrust/cells.py` `RGLRU` | `python/tests/test_cells.py`, `crates/alrust-core/tests/cells_tests.rs` | `python/benchmarks/bench_b1_scan.py` (tiered gate); not run on the reference machine | B1 built the RG-LRU layer only; the Hawk/Griffin blocks (conv, gating, attention) are models |
 | TCN (causal/dilated Conv1D) | — | — | `MISSING` | — | — | — | DELEGATE → `nn.Conv1d(dilation=d)` with left padding; oneDNN is tuned for it |
 | WaveNet | — | — | `MISSING` | — | — | — | DELEGATE → `nn.Conv1d(dilation=d)` with left padding; oneDNN is tuned for it |
 | Bidirectional | — | a | `PARTIAL` | `python/alrust/_gated.py` `_stack` | `python/tests/test_lstm.py`, `test_gated_routing.py` | BENCHMARKS.md: packed and dense gates | LSTM and GRU have it; `AlRustRNN` and the B1 layers are one layer, one direction |
@@ -354,7 +360,7 @@ measurement yet.
 | Line Search/Proximal/ADMM | — | — | `MISSING` | — | — | — | DELEGATE → `torch.nn.functional` convolutions for stencils; SciPy, CVXPY for the rest |
 | Graph algorithms (BFS/DFS/Dijkstra/PageRank/Connected Components/K-core/Label Prop) | — | e | `MISSING` | — | — | — | USE LIBRARY → `rustworkx` (already Rust), `scipy.sparse.csgraph` |
 | Sorting/TopK/ArgSort/QuickSelect | — | — | `MISSING` | — | — | — | DELEGATE → `torch.sort`, `torch.topk`, reductions |
-| Prefix Sum/Scan | — | b | `PARTIAL` | `python/alrust/scan.py` `linear_scan` | `python/tests/test_cells.py`, `crates/alrust-core/tests/cells_tests.rs` | `python/benchmarks/bench_b1_scan.py`; gate not run on the reference machine | The gated scan h = a h + b exists; plain prefix sums DELEGATE → `torch.cumsum` |
+| Prefix Sum/Scan | — | b | `PARTIAL` | `python/alrust/scan.py` `linear_scan` | `python/tests/test_cells.py`, `crates/alrust-core/tests/cells_tests.rs` | `python/benchmarks/bench_b1_scan.py` (tiered gate); not run on the reference machine | The gated scan h = a h + b exists; plain prefix sums DELEGATE → `torch.cumsum` |
 | Reductions (Sum/Mean/Max/Min/LogSumExp/Softmax) | — | — | `MISSING` | — | — | — | DELEGATE → `torch.sort`, `torch.topk`, reductions |
 
 ## 2.9

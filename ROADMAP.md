@@ -12,6 +12,7 @@ low-latency CPU calls, **(d)** running without PyTorch, **(e)** sparse or graph 
 | Status | Meaning |
 | :--- | :--- |
 | `VERIFIED-PASS` | Built, and past its gate on the reference machine |
+| `CANDIDATE_LOW_MARGIN` | 1.02x to 1.14x and significant under the tiered gate (DECISIONS.md, "Batch B1, tiered gate"). Not adopted; to be checked again on the target machine |
 | `RESEARCH-RETEST` | Missed its gate, but the limit leaves room |
 | `ARCHITECTURALLY_BOUND` | A hardware limit rules out 1.3x |
 | `UNVERIFIED` | Has a reason for Rust, nothing measured yet. The hypothesis may be wrong |

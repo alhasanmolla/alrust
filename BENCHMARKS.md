@@ -678,8 +678,11 @@ padding would add half or more (1.7 times the size above H=128).
 ## B1 — layers with an element-wise time loop
 
 `MinGRU`, `MinLSTM`, `QRNN`, `RGLRU`, `LRU`, `IndRNN` and `SRU` (`alrust.nn`). The rule was fixed before any gate
-measurement: see [DECISIONS.md, Batch B1](DECISIONS.md#batch-b1-layers-with-an-element-wise-time-loop). In short: 60 rows
-per layer, each must reach 1.30x against the faster of the PyTorch loop and that loop under `torch.compile`.
+measurement: see [DECISIONS.md, Batch B1](DECISIONS.md#batch-b1-layers-with-an-element-wise-time-loop). 60 rows per layer,
+against the faster of the PyTorch loop and that loop under `torch.compile`. The decision uses the
+[tiered gate](DECISIONS.md#batch-b1-tiered-gate), fixed before the gate run: 50 timed runs per contender, s = min(p50, p95
+speedup), a significant win, and then `HERO` (s >= 1.30), `ADOPT` (1.15 to 1.29), `CANDIDATE_LOW_MARGIN` (1.02 to 1.14) or
+`DELEGATE`. Only `HERO` rows may be quoted as headline numbers. The original rule (1.30x in all 60 rows) is reported beside it.
 
 **Status: `UNVERIFIED`.** The gate has not run on the reference machine yet. Until it passes,
 `router.SCAN_CAPABILITIES` is empty and every one of these layers runs its PyTorch loop, on every CPU.
@@ -691,6 +694,9 @@ Not run yet. Command: `python python/benchmarks/bench_b1_scan.py --update-benchm
 <!-- b1-scan:end -->
 
 ### Information only (development server)
+
+This trial ran before the tiered gate existed: one median per row from 9 timing blocks, no p95, no significance test, and no
+`torch.compile`. Its "Result" column applies the original rule only.
 
 <!-- b1-scan-trial:begin -->
 **Information only, not the gate**. **VERIFIED (local)** 2026-12-22 03:26, `python python/benchmarks/bench_b1_scan.py --no-compile`. Linux-6.18.44-fc-v3140-x86_64-with-glibc2.39, x86_64, Python 3.13.18, PyTorch 2.16.0+cu132, 2 threads, CPU capability AVX512, 35 minutes.

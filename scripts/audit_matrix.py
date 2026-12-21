@@ -635,8 +635,8 @@ Rule = tuple[str, str, str, str, str, str, str]
 T_LSTM = "`python/tests/test_lstm.py`, `test_gated_routing.py`"
 T_CELLS = "`python/tests/test_cells.py`, `crates/alrust-core/tests/cells_tests.rs`"
 B_GATED = "BENCHMARKS.md: packed and dense gates"
-B_B1 = "`python/benchmarks/bench_b1_scan.py`; gate not run on the reference machine"
-B1_ACTION = "B1 built; speed gate pending (`bench_b1_scan.py` on the Ryzen)"
+B_B1 = "`python/benchmarks/bench_b1_scan.py` (tiered gate); not run on the reference machine"
+B1_ACTION = "B1 built; tiered gate pending on the Ryzen, then a routing rule (DECISIONS.md)"
 
 RULES: list[tuple[str, Rule]] = [
     # ---- 2.4 recurrent: what exists ------------------------------------------------------------
@@ -2095,6 +2095,12 @@ def main() -> int:
         "`MOCK-STUB`. In the last column, `DELEGATE` and `USE LIBRARY` are judgements from how the",
         'operation works, not measurements; a "candidate" has a reason for Rust (a to f, DECISIONS.md) and no',
         "measurement yet.",
+        "",
+        "Speed gates: decisions for 0.1.0 used 1.30x. From B1 on, the tiered gate of DECISIONS.md",
+        '("Batch B1, tiered gate") applies: `HERO` (>= 1.30x), `ADOPT` (1.15x to 1.29x),',
+        "`CANDIDATE_LOW_MARGIN` (1.02x to 1.14x, not adopted, `UNVERIFIED` until checked again on the target",
+        "machine) and `DELEGATE`, on p50 and p95 of 50 runs with a significant win. A row becomes `COMPLETE`",
+        "only for what reached `ADOPT` or better.",
         "",
     ]
     out += [
