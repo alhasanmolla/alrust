@@ -13,10 +13,26 @@
 
 **Rust kernels for PyTorch. You write Python; you never touch Rust.**
 
-Not on PyPI yet. Until then, install it from here. This needs [Rust](https://rustup.rs) and takes a few minutes:
+### Installation
+
+Install the latest published release from [PyPI](https://pypi.org/project/alrust/):
 
 ```text
-pip install git+https://github.com/alhasanmolla/alrust
+python -m pip install --upgrade alrust
+```
+
+To try a release candidate or the latest package uploaded for testing, install from
+[TestPyPI](https://test.pypi.org/project/alrust/). Dependencies are downloaded from PyPI:
+
+```text
+python -m pip install --index-url https://test.pypi.org/simple/ --extra-index-url https://pypi.org/simple/ alrust
+```
+
+If no compatible wheel is available for your platform, install directly from the repository. This needs
+[Rust](https://rustup.rs) and takes a few minutes:
+
+```text
+python -m pip install git+https://github.com/alhasanmolla/alrust
 ```
 
 ```text
