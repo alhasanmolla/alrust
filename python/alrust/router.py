@@ -16,8 +16,10 @@ PyTorch's worker threads still spinning when a Rust kernel starts is part of the
 
 from __future__ import annotations
 
+import hashlib
 import json
 import math
+import os
 import platform
 import statistics
 import time
@@ -179,6 +181,37 @@ def use_rust_dense_lstm(steps: int, batch: int, hidden: int, dtype: torch.dtype)
     )
 
 
+# CPU capabilities (``torch.backends.cpu.get_cpu_capability()``) on which the element-wise
+# recurrences of ``alrust.scan`` passed their speed gate (BENCHMARKS.md, "Batch B1"). Elsewhere they
+# run their PyTorch version. Empty until the gate has run on the reference machine; a pass adds
+# "AVX2" here.
+SCAN_CAPABILITIES: frozenset[str] = frozenset()
+SCAN_KINDS = (
+    "linear_scan",
+    "complex_scan",
+    "mingru",
+    "minlstm",
+    "qrnn",
+    "rglru",
+    "indrnn",
+    "sru",
+)
+
+
+def use_rust_scan(kind: str, tokens: int, width: int, dtype: torch.dtype) -> bool:
+    """True if an element-wise recurrence of ``alrust.scan`` should run in Rust.
+
+    ``kind`` is one of :data:`SCAN_KINDS`. Rule fixed before the gate (DECISIONS.md, "Batch B1"):
+    ``float32`` on CPUs in :data:`SCAN_CAPABILITIES`, for every shape. No CPU is in it yet.
+    """
+    if kind not in SCAN_KINDS:
+        raise ValueError(f"unknown recurrence {kind!r}")
+    if _calibrating:
+        return True
+    del tokens, width  # one rule for all shapes, unless the gate says otherwise
+    return dtype is torch.float32 and torch.backends.cpu.get_cpu_capability() in SCAN_CAPABILITIES
+
+
 def _speedup(ours: Callable[[], object], ref: Callable[[], object], budget_s: float) -> float:
     """PyTorch time / Rust time, from alternating single calls (medians)."""
     for _ in range(3):
@@ -218,6 +251,45 @@ def calibrate(*, activations: bool = True, rnn: bool = True, cell_budget_s: floa
     finally:
         _calibrating = False
     return _table
+
+
+def cache_path() -> Path:
+    """Where :func:`calibrate_cached` keeps the table for this machine, these library versions and
+    the current thread counts. ``ALRUST_CACHE_DIR`` overrides the folder."""
+    folder = os.environ.get("ALRUST_CACHE_DIR")
+    if not folder:
+        if platform.system() == "Windows":
+            folder = os.path.join(os.environ.get("LOCALAPPDATA", os.path.expanduser("~")), "alrust")
+        else:
+            base = os.environ.get("XDG_CACHE_HOME") or os.path.join(
+                os.path.expanduser("~"), ".cache"
+            )
+            folder = os.path.join(base, "alrust")
+    key = json.dumps(
+        [_fingerprint(), torch.get_num_threads(), _alrust_rs.get_num_threads()], sort_keys=True
+    )
+    return Path(folder) / f"router-{hashlib.sha256(key.encode()).hexdigest()[:16]}.json"
+
+
+def calibrate_cached(path: str | Path | None = None, *, cell_budget_s: float = 0.03) -> Table:
+    """Use this machine's stored table, or :func:`calibrate` once and store the result.
+
+    The file name depends on the machine, the alrust and PyTorch versions and the thread counts, so
+    a change of any of them measures again. A damaged file is measured again too.
+    """
+    file = Path(path) if path is not None else cache_path()
+    if file.is_file():
+        try:
+            load(file)
+            table = active()
+            if table is not None:
+                return table
+        except (ValueError, KeyError, TypeError, OSError):
+            pass  # measured for something else, or damaged: measure again
+    table = calibrate(cell_budget_s=cell_budget_s)
+    file.parent.mkdir(parents=True, exist_ok=True)
+    save(file)
+    return table
 
 
 def _measure(activations: bool, rnn: bool, cell_budget_s: float) -> Table:

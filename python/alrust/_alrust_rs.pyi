@@ -7,7 +7,6 @@ import numpy.typing as npt
 def version() -> str: ...
 def set_num_threads(num_threads: int) -> None: ...
 def get_num_threads() -> int: ...
-
 def packed_rnn_tanh_forward(
     x_packed: npt.NDArray[Any],
     batch_sizes: npt.NDArray[np.int64],
@@ -18,7 +17,6 @@ def packed_rnn_tanh_forward(
     b_hh: npt.NDArray[Any] | None = None,
     backend: str = "auto",
 ) -> tuple[npt.NDArray[Any], npt.NDArray[Any]]: ...
-
 def packed_rnn_tanh_backward(
     grad_y_packed: npt.NDArray[Any],
     grad_h_n: npt.NDArray[Any],
@@ -65,7 +63,6 @@ def activation_fwd(kind: str, x: npt.NDArray[Any]) -> npt.NDArray[Any]: ...
 def activation_bwd(
     kind: str, x: npt.NDArray[Any], grad_out: npt.NDArray[Any]
 ) -> npt.NDArray[Any]: ...
-
 def csr_sample_neighbors_py(
     indptr: npt.NDArray[np.int64],
     indices: npt.NDArray[np.int64],
@@ -74,7 +71,6 @@ def csr_sample_neighbors_py(
     replace: bool = False,
     rng_seed: int = 0,
 ) -> tuple[npt.NDArray[np.int64], npt.NDArray[np.int64], npt.NDArray[np.int64]]: ...
-
 def activation_fwd_at(kind: str, double: bool, x: int, out: int, len: int) -> None: ...
 def activation_bwd_at(
     kind: str, double: bool, x: int, grad_out: int, grad_in: int, len: int
@@ -97,7 +93,6 @@ def rnn_tanh_bwd_at(
     outputs: list[int],
     backend: str,
 ) -> None: ...
-
 def jagged_layout_at(lengths: tuple[int, int]) -> list[npt.NDArray[np.int64]]: ...
 def rnn_tanh_jagged_fwd_at(
     double: bool,
@@ -161,7 +156,6 @@ def csr_sample_subgraph_py(
 def hop_seed(rng_seed: int, hop: int) -> int: ...
 def last_kernel_ns() -> int: ...
 def panic_for_tests(parallel: bool) -> None: ...
-
 def gpu_built() -> bool: ...
 
 # Present only in builds with the `gpu` feature.
@@ -181,3 +175,57 @@ def gpu_sample_neighbors_at(
     rng_seed: int,
 ) -> None: ...
 def gpu_mish_at(target: tuple[int, int], x: int, out: int, len: int) -> None: ...
+def linear_scan_fwd_at(
+    double: bool,
+    complex: bool,
+    steps: tuple[int, int],
+    packed: bool,
+    width: int,
+    inputs: tuple[int, int, int],
+    outputs: tuple[int, int],
+) -> None: ...
+def linear_scan_bwd_at(
+    double: bool,
+    complex: bool,
+    steps: tuple[int, int],
+    packed: bool,
+    width: int,
+    inputs: tuple[int, ...],
+    outputs: tuple[int, int, int],
+) -> None: ...
+def complex_columns_fwd_at(
+    double: bool,
+    steps: tuple[int, int],
+    packed: bool,
+    width: int,
+    inputs: tuple[int, int, int],
+    outputs: tuple[int, int],
+) -> None: ...
+def complex_columns_bwd_at(
+    double: bool,
+    steps: tuple[int, int],
+    packed: bool,
+    width: int,
+    inputs: tuple[int, ...],
+    outputs: tuple[int, int, int],
+) -> None: ...
+def cell_fwd_at(
+    double: bool,
+    kind: str,
+    steps: tuple[int, int],
+    packed: bool,
+    width: int,
+    c: float,
+    inputs: tuple[int, int, int, int, int],
+    outputs: tuple[int, int, int],
+) -> None: ...
+def cell_bwd_at(
+    double: bool,
+    kind: str,
+    steps: tuple[int, int],
+    packed: bool,
+    width: int,
+    c: float,
+    inputs: tuple[int, ...],
+    outputs: tuple[int, int, int, int, int],
+) -> None: ...

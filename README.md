@@ -7,6 +7,7 @@
 
 # `alrust`
 
+[![PyPI](https://img.shields.io/pypi/v/alrust)](https://pypi.org/project/alrust/)
 [![CI](https://github.com/alhasanmolla/alrust/actions/workflows/ci.yml/badge.svg)](https://github.com/alhasanmolla/alrust/actions/workflows/ci.yml)
 [![License: MIT or Apache-2.0](https://img.shields.io/badge/license-MIT%20or%20Apache--2.0-blue)](https://github.com/alhasanmolla/alrust/blob/main/LICENSE)
 [![Python 3.11+](https://img.shields.io/badge/python-3.11%2B-blue)](https://github.com/alhasanmolla/alrust/blob/main/pyproject.toml)
@@ -102,7 +103,8 @@ with [this page](https://github.com/alhasanmolla/alrust/blob/main/docs/8-researc
 | Phase 2, several layers, both directions, dropout | Implemented and tested for both models, results match PyTorch's, dropout masks included. The [speed gate](https://github.com/alhasanmolla/alrust/blob/main/BENCHMARKS.md#several-layers-both-directions-dropout) passed with 50 of 50 rows each |
 | Phase 2, dense LSTM inference on 1 to 4 sequences | Hidden size 64 to 256, median 2.0x. The [gate](https://github.com/alhasanmolla/alrust/blob/main/BENCHMARKS.md#dense-lstm-input-inference-on-1-to-4-sequences) passed with 41 of 41 rows, after a first attempt with larger sizes had missed by 3 of 36. Other dense batches run in PyTorch |
 | Phase 2, rest: GCN / GAT | Not started |
-| Phase 3: minGRU / SRU / LRU, attention, int8, use without PyTorch | Not started. Nothing of this is in the package |
+| Batch B1: `MinGRU`, `MinLSTM`, `QRNN`, `RGLRU`, `LRU`, `IndRNN`, `SRU` | Not in 0.1.0. On `main`: implemented and tested against float64 references and gradcheck, with fused Rust kernels. The [speed gate](https://github.com/alhasanmolla/alrust/blob/main/BENCHMARKS.md#b1-layers-with-an-element-wise-time-loop) has not run on the reference machine, so the layers use their PyTorch loops for now. `alrust.optimize(model)` swaps supported PyTorch layers for alrust's |
+| Phase 3: attention, int8, use without PyTorch | Not started. Nothing of this is in the package |
 
 ## Architecture
 

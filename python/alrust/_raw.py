@@ -197,9 +197,7 @@ def rnn_backward(
     if not grad_y.dtype == grad_h_n.dtype == y.dtype == x.dtype:
         raise TypeError("gradients must match the input dtype")
     likes = (x, h_0, w_ih, w_hh, w_hh.select(0, 0))
-    grads = [
-        like.new_empty(like.shape) if n else None for like, n in zip(likes, need, strict=True)
-    ]
+    grads = [like.new_empty(like.shape) if n else None for like, n in zip(likes, need, strict=True)]
     _alrust_rs.rnn_tanh_bwd_at(
         x.dtype is torch.float64,
         step_args,
@@ -444,3 +442,287 @@ def gru_backward(
         [0 if g is None else g.data_ptr() for g in grads],
     )
     return grads
+
+
+# ---------------------------------------------------------------------------------------------
+# Element-wise recurrences (alrust/scan.py). Rust derives every size from ``steps`` and ``width``,
+# so these checks are what keeps it inside the tensors.
+# ---------------------------------------------------------------------------------------------
+
+
+def _scan_layout(
+    steps: tuple[int, int] | torch.Tensor, width: int
+) -> tuple[bool, tuple[int, int], tuple[int, int]]:
+    """``(packed, step_args, (tokens, batch))``; also checks the batch sizes of packed input."""
+    packed, step_args, batch = _steps(steps)
+    if packed:
+        assert isinstance(steps, torch.Tensor)
+        if steps.numel() and (bool((steps <= 0).any()) or bool((steps[1:] > steps[:-1]).any())):
+            raise ValueError("batch_sizes must be positive and must not increase")
+        tokens = int(steps.sum())
+    else:
+        assert isinstance(steps, tuple)
+        tokens = steps[0] * steps[1]
+    if width < 0:
+        raise ValueError("width must not be negative")
+    return packed, step_args, (tokens, batch)
+
+
+def _check_scan(dtype: torch.dtype, named: dict[str, tuple[torch.Tensor, tuple[int, ...]]]) -> None:
+    for name, (t, shape) in named.items():
+        if not direct(t):
+            raise TypeError(f"{name}: alrust kernels need ordinary float32 or float64 CPU tensors")
+        if tuple(t.shape) != shape or t.dtype is not dtype:
+            raise ValueError(f"{name}: expected {dtype} {shape}, got {t.dtype} {tuple(t.shape)}")
+
+
+def linear_scan_forward(
+    a: torch.Tensor,
+    b: torch.Tensor,
+    h_0: torch.Tensor,
+    steps: tuple[int, int] | torch.Tensor,
+    complex: bool = False,
+) -> tuple[torch.Tensor, torch.Tensor]:
+    """``h_t = a_t * h_{t-1} + b_t`` on ``(tokens, width)`` rows; ``(h, h_n)``.
+
+    With ``complex``, rows hold (real, imaginary) pairs, so ``width`` is even.
+    """
+    width = a.shape[-1] if a.dim() == 2 else -1
+    packed, step_args, (tokens, batch) = _scan_layout(steps, width)
+    if complex and width % 2:
+        raise ValueError("complex rows need an even number of values")
+    _check_scan(
+        a.dtype,
+        {"a": (a, (tokens, width)), "b": (b, (tokens, width)), "h_0": (h_0, (batch, width))},
+    )
+    h, h_n = a.new_empty((tokens, width)), a.new_empty((batch, width))
+    _alrust_rs.linear_scan_fwd_at(
+        a.dtype is torch.float64,
+        complex,
+        step_args,
+        packed,
+        width,
+        (a.data_ptr(), b.data_ptr(), h_0.data_ptr()),
+        (h.data_ptr(), h_n.data_ptr()),
+    )
+    return h, h_n
+
+
+def linear_scan_backward(
+    a: torch.Tensor,
+    h_0: torch.Tensor,
+    h: torch.Tensor,
+    grad_h: torch.Tensor,
+    grad_h_n: torch.Tensor,
+    steps: tuple[int, int] | torch.Tensor,
+    complex: bool = False,
+) -> tuple[torch.Tensor, torch.Tensor, torch.Tensor]:
+    """Gradients of :func:`linear_scan_forward` for ``(a, b, h_0)``."""
+    width = a.shape[-1] if a.dim() == 2 else -1
+    packed, step_args, (tokens, batch) = _scan_layout(steps, width)
+    if complex and width % 2:
+        raise ValueError("complex rows need an even number of values")
+    seq, state = (tokens, width), (batch, width)
+    _check_scan(
+        a.dtype,
+        {
+            "a": (a, seq),
+            "h_0": (h_0, state),
+            "h": (h, seq),
+            "grad_h": (grad_h, seq),
+            "grad_h_n": (grad_h_n, state),
+        },
+    )
+    ga, gb, g0 = a.new_empty(seq), a.new_empty(seq), a.new_empty(state)
+    _alrust_rs.linear_scan_bwd_at(
+        a.dtype is torch.float64,
+        complex,
+        step_args,
+        packed,
+        width,
+        tuple(t.data_ptr() for t in (a, h_0, h, grad_h, grad_h_n)),
+        (ga.data_ptr(), gb.data_ptr(), g0.data_ptr()),
+    )
+    return ga, gb, g0
+
+
+def complex_columns_forward(
+    a: torch.Tensor, b: torch.Tensor, h_0: torch.Tensor, steps: tuple[int, int] | torch.Tensor
+) -> tuple[torch.Tensor, torch.Tensor]:
+    """Complex scan with one ``a`` per column, ``(width,)``; ``b`` is ``(tokens, width)``."""
+    width = b.shape[-1] if b.dim() == 2 else -1
+    packed, step_args, (tokens, batch) = _scan_layout(steps, width)
+    if width % 2:
+        raise ValueError("complex rows need an even number of values")
+    _check_scan(
+        b.dtype, {"a": (a, (width,)), "b": (b, (tokens, width)), "h_0": (h_0, (batch, width))}
+    )
+    h, h_n = b.new_empty((tokens, width)), b.new_empty((batch, width))
+    _alrust_rs.complex_columns_fwd_at(
+        b.dtype is torch.float64,
+        step_args,
+        packed,
+        width,
+        (a.data_ptr(), b.data_ptr(), h_0.data_ptr()),
+        (h.data_ptr(), h_n.data_ptr()),
+    )
+    return h, h_n
+
+
+def complex_columns_backward(
+    a: torch.Tensor,
+    h_0: torch.Tensor,
+    h: torch.Tensor,
+    grad_h: torch.Tensor,
+    grad_h_n: torch.Tensor,
+    steps: tuple[int, int] | torch.Tensor,
+) -> tuple[torch.Tensor, torch.Tensor, torch.Tensor]:
+    """Gradients for ``(a, b, h_0)``; the one of ``a`` summed over sequences here."""
+    width = h.shape[-1] if h.dim() == 2 else -1
+    packed, step_args, (tokens, batch) = _scan_layout(steps, width)
+    seq, state = (tokens, width), (batch, width)
+    _check_scan(
+        h.dtype,
+        {
+            "a": (a, (width,)),
+            "h_0": (h_0, state),
+            "h": (h, seq),
+            "grad_h": (grad_h, seq),
+            "grad_h_n": (grad_h_n, state),
+        },
+    )
+    ga, gb, g0 = h.new_empty(state), h.new_empty(seq), h.new_empty(state)
+    _alrust_rs.complex_columns_bwd_at(
+        h.dtype is torch.float64,
+        step_args,
+        packed,
+        width,
+        tuple(t.data_ptr() for t in (a, h_0, h, grad_h, grad_h_n)),
+        (ga.data_ptr(), gb.data_ptr(), g0.data_ptr()),
+    )
+    return ga.sum(0), gb, g0
+
+
+# kind: (gate blocks K, separate output, reads x, per-column parameters)
+CELLS: dict[str, tuple[int, bool, bool, int]] = {
+    "mingru": (2, False, False, 0),
+    "minlstm": (3, False, False, 0),
+    "qrnn": (3, True, False, 0),
+    "rglru": (2, False, True, 1),
+    "indrnn_relu": (1, False, False, 1),
+    "indrnn_tanh": (1, False, False, 1),
+    "sru": (3, True, True, 2),
+}
+
+
+def _cell_inputs(
+    kind: str,
+    u: torch.Tensor,
+    x: torch.Tensor | None,
+    params: tuple[torch.Tensor | None, torch.Tensor | None],
+    s_0: torch.Tensor,
+    steps: tuple[int, int] | torch.Tensor,
+) -> tuple[tuple[bool, tuple[int, int], int, int, int], list[torch.Tensor | None]]:
+    if kind not in CELLS:
+        raise ValueError(f"unknown cell {kind!r}")
+    k, _, needs_x, n_params = CELLS[kind]
+    width = s_0.shape[-1] if s_0.dim() == 2 else -1
+    packed, step_args, (tokens, batch) = _scan_layout(steps, width)
+    named: dict[str, tuple[torch.Tensor, tuple[int, ...]]] = {
+        "u": (u, (tokens, k * width)),
+        "s_0": (s_0, (batch, width)),
+    }
+    if needs_x:
+        if x is None:
+            raise ValueError(f"{kind} needs x")
+        named["x"] = (x, (tokens, width))
+    elif x is not None:
+        raise ValueError(f"{kind} has no x")
+    for i, p in enumerate(params):
+        if i < n_params:
+            if p is None:
+                raise ValueError(f"{kind} needs {n_params} per-column parameters")
+            named[f"p{i + 1}"] = (p, (width,))
+        elif p is not None:
+            raise ValueError(f"{kind} has {n_params} per-column parameters")
+    _check_scan(u.dtype, named)
+    return (packed, step_args, tokens, batch, width), [x, *params]
+
+
+def _addr(t: torch.Tensor | None) -> int:
+    return 0 if t is None else t.data_ptr()
+
+
+def cell_forward(
+    kind: str,
+    u: torch.Tensor,
+    x: torch.Tensor | None,
+    params: tuple[torch.Tensor | None, torch.Tensor | None],
+    s_0: torch.Tensor,
+    steps: tuple[int, int] | torch.Tensor,
+    c: float = 0.0,
+) -> tuple[torch.Tensor, torch.Tensor | None, torch.Tensor]:
+    """A fused cell of ``alrust_core::cells``: ``(s, y, s_n)``, ``y`` None where it equals ``s``."""
+    (packed, step_args, tokens, batch, width), (x, p1, p2) = _cell_inputs(
+        kind, u, x, params, s_0, steps
+    )
+    s = u.new_empty((tokens, width))
+    y = u.new_empty((tokens, width)) if CELLS[kind][1] else None
+    s_n = u.new_empty((batch, width))
+    _alrust_rs.cell_fwd_at(
+        u.dtype is torch.float64,
+        kind,
+        step_args,
+        packed,
+        width,
+        float(c),
+        (u.data_ptr(), _addr(x), _addr(p1), _addr(p2), s_0.data_ptr()),
+        (s.data_ptr(), _addr(y), s_n.data_ptr()),
+    )
+    return s, y, s_n
+
+
+def cell_backward(
+    kind: str,
+    u: torch.Tensor,
+    x: torch.Tensor | None,
+    params: tuple[torch.Tensor | None, torch.Tensor | None],
+    s_0: torch.Tensor,
+    s: torch.Tensor,
+    grad_y: torch.Tensor,
+    grad_s_n: torch.Tensor,
+    steps: tuple[int, int] | torch.Tensor,
+    c: float = 0.0,
+) -> tuple[torch.Tensor | None, ...]:
+    """Gradients for ``(u, x, p1, p2, s_0)``; ``None`` where the cell has no such input. Those of
+    the parameters are summed over sequences here."""
+    (packed, step_args, tokens, batch, width), (x, p1, p2) = _cell_inputs(
+        kind, u, x, params, s_0, steps
+    )
+    seq, state = (tokens, width), (batch, width)
+    _check_scan(u.dtype, {"s": (s, seq), "grad_y": (grad_y, seq), "grad_s_n": (grad_s_n, state)})
+    gu = u.new_empty(u.shape)
+    gx = None if x is None else u.new_empty(seq)
+    g1 = None if p1 is None else u.new_empty(state)
+    g2 = None if p2 is None else u.new_empty(state)
+    g0 = u.new_empty(state)
+    _alrust_rs.cell_bwd_at(
+        u.dtype is torch.float64,
+        kind,
+        step_args,
+        packed,
+        width,
+        float(c),
+        (
+            u.data_ptr(),
+            _addr(x),
+            _addr(p1),
+            _addr(p2),
+            s_0.data_ptr(),
+            s.data_ptr(),
+            grad_y.data_ptr(),
+            grad_s_n.data_ptr(),
+        ),
+        (gu.data_ptr(), _addr(gx), _addr(g1), _addr(g2), g0.data_ptr()),
+    )
+    return gu, gx, None if g1 is None else g1.sum(0), None if g2 is None else g2.sum(0), g0

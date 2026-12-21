@@ -290,9 +290,19 @@ def test_unbatched_empty_and_bad_inputs(rust: type[_Calls], kind: str) -> None:
                 model(*args)
 
 
-def test_lstm_projections_are_rejected() -> None:
-    with pytest.raises(NotImplementedError):
-        AlRustLSTM(4, 5, proj_size=2)
+def test_lstm_projections_run_in_pytorch(rust: type[_Calls]) -> None:
+    """No Rust kernel has ``proj_size``: such an LSTM must behave exactly like PyTorch's."""
+    ref = nn.LSTM(4, 5, proj_size=2, num_layers=2, bidirectional=True)
+    ours = AlRustLSTM.from_torch(ref)
+    assert ours.proj_size == 2
+    x = torch.randn(6, 3, 4)
+    packed = pack_padded_sequence(x, [6, 4, 2])
+    before = _Calls.count
+    for data in (x, packed):
+        got, want = _flat(*ours(data)), _flat(*ref(data))
+        for a, b in zip(got, want, strict=True):
+            torch.testing.assert_close(a, b, rtol=0, atol=0)
+    assert _Calls.count == before
 
 
 SHAPES = pytest.mark.parametrize(

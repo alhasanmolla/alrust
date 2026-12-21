@@ -13,6 +13,7 @@ one of those dishes is ordered, the helper makes it. Everything else still goes 
 | Sequences of different lengths in an LSTM, GRU or RNN | Computes only the real steps, no padding | [Different lengths](4-different-lengths.md) |
 | An LSTM that answers one request at a time | Uses several cores for a single sequence | [Replace nn.LSTM](3-replace-nn-lstm.md) |
 | Picking neighbors in a big graph | Does all hops in one call | [Graphs](5-graphs.md) |
+| Trying minGRU, SRU, QRNN, LRU and other new recurrent layers | Has them, with the time loop in one call | [New recurrent layers](9-new-layers.md) |
 
 ## What it does not do
 
@@ -29,5 +30,6 @@ to PyTorch. Your results stay the same. See [When not to use it](7-problems.md#w
 6. [Activations and training](6-training.md)
 7. [Problems and questions](7-problems.md)
 8. [For research groups](8-research.md)
+9. [New recurrent layers](9-new-layers.md)
 
 Every example was run, and its printed result was compared with the one on the page.

@@ -4,6 +4,7 @@
 //! This crate intentionally has zero dependency on `pyo3` or Python C-API types.
 
 pub mod activations;
+pub mod cells;
 pub mod error;
 pub mod gemm;
 pub mod graph;
@@ -18,6 +19,7 @@ mod native_lstm;
 #[cfg(all(feature = "simd", feature = "rayon", target_arch = "x86_64"))]
 mod native_split;
 pub mod rnn;
+pub mod scan;
 pub mod stack;
 
 pub use activations::ActivationKind;

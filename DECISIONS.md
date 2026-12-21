@@ -208,3 +208,38 @@ alrust does not use, 13 of 30 did, so the result does not carry over to AVX-512 
 | README: "`set_torch_spin_ms` changes PyTorch for the whole process" | Wrong: it applies to the calling thread | Text corrected, `torch_spin` restores the old value |
 | README: advice to use 0, then 1 ms, without local numbers | On the reference machine 1 ms removes only part of the slowdown, and 0 makes small PyTorch ops 3.4x slower | README lists both effects and no longer recommends one value |
 | Fewer GPU waits in multi-hop sampling were expected to make it faster | No measurable change on the RTX 3060 (2.2 ms and 5.1 ms, before 2.2 ms and 4.8 ms) | Kept, but not counted as an improvement |
+
+## Batch B1: layers with an element-wise time loop
+
+Fixed on 2026-12-22, before any gate measurement. Seven layers PyTorch does not have: `MinGRU`, `MinLSTM`, `QRNN`
+(fo-pooling, window 2), `RGLRU` (the recurrence of Griffin and Hawk), `LRU`, `IndRNN` and `SRU`. Their gates come from one
+matrix product in PyTorch; only the time loop runs in Rust (`alrust.scan`). Condition **(b)**: PyTorch has no kernel for
+these loops, so the alternative is a loop of PyTorch operations, one or more calls per step.
+
+**What Rust must beat.** For every row, the fastest of:
+
+1. the same layer with its PyTorch loop (`alrust.router.use_rust_scan` forced to `False`), eager;
+2. that loop compiled with `torch.compile` (default mode, one compilation per shape), for dense input with at most 128
+   steps. Longer loops are unrolled by the compiler, which took 10 to 25 seconds per shape at 16 and 128 steps on the
+   server; 512 steps were not attempted.
+
+The log-space parallel scan of Feng et al. (2024) was considered and **dropped as a baseline**: on the server it was 5 to 37
+times slower than the plain loop (RESEARCH_LOG.md, R6).
+
+**Rows.** For every layer, input size = hidden size `H`:
+
+- dense: steps `T` in {16, 128, 512} x sequences `B` in {1, 8, 64} x `H` in {64, 256};
+- packed: `T` in {16, 128, 512} x `B` in {8, 64} x `H` in {64, 256}, lengths drawn uniformly from `T/4` to `T` (seed 0),
+  the longest equal to `T`;
+- each in two modes: inference (`torch.no_grad`) and training (forward and backward of `y.sum() + h_n.sum()`).
+
+60 rows per layer, 420 in all, `float32`, both libraries with `torch.get_num_threads()` threads, timed with
+`python/benchmarks/_common.py`.
+
+**Pass mark.** A row passes at 1.30x or more. A layer is `VERIFIED-PASS` on the reference machine only if **all 60 rows
+pass**; the shipped rule is then "`float32` on CPUs where PyTorch reports AVX2, every shape"
+(`router.SCAN_CAPABILITIES`). One miss and the layer is not adopted as it is: a narrower rule may follow, but only with a
+second run on new shapes, as for the dense LSTM. `float64` and other CPUs run the PyTorch loop until measured.
+
+**Not built in B1** (reasons in AUDIT_MATRIX.md): Jordan RNN, peephole LSTM, CIFG, LayerNorm LSTM, MGU, xLSTM, RWKV,
+RetNet, TCN, WaveNet. A projection LSTM (`proj_size`) no longer raises an error: it runs in PyTorch.

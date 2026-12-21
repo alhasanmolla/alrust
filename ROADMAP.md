@@ -40,7 +40,8 @@ judgement from how the operation works and from general knowledge of the named l
 | LSTM, dense | (c) | Split the recurrence by rows | oneDNN | `VERIFIED-PASS` for inference on 1 to 4 sequences up to H=256; `RESEARCH-RETEST` for the rest, [R2](RESEARCH_LOG.md#r2-dense-lstm) |
 | GRU, dense and equal lengths | (c) | PyTorch has no fast dense GRU on the CPU; 3.5x to 4.8x over it in two information rows | `nn.GRU` | `UNVERIFIED`, needs a gate |
 | Multi-layer, bidirectional, dropout | Yes (a) | Same kernels; both directions can run at once | Same PyTorch modules | `VERIFIED-PASS` |
-| Peephole LSTM, IndRNN, QRNN, MGU, minGRU, SRU | Yes (a, b) | PyTorch has no native kernel, so each step pays for several calls | A `torch.compile`d loop | `UNVERIFIED` |
+| minGRU, minLSTM, QRNN, RG-LRU, LRU, IndRNN, SRU (batch B1) | Yes (b) | PyTorch has no native kernel, so each step pays for several calls; the gates come from one matrix product, the loop is fused in Rust | The PyTorch loop and a `torch.compile`d loop | Built and tested; `UNVERIFIED` until the [B1 gate](BENCHMARKS.md#b1-layers-with-an-element-wise-time-loop) runs. Runs in PyTorch meanwhile |
+| Peephole LSTM, CIFG, LayerNorm LSTM, MGU, Jordan RNN | Yes (a, b) | As above, but the recurrence holds a matrix product per step | A `torch.compile`d loop | `UNVERIFIED`, not built (AUDIT_MATRIX.md) |
 | TCN, causal and dilated Conv1d | No | A convolution, oneDNN is tuned for it | oneDNN | `DELEGATE` |
 
 ## Activations, normalization, losses

@@ -5,6 +5,13 @@ import torch
 import torch.nn as nn
 from torch.nn.utils.rnn import PackedSequence
 
+from .cells import LRU as LRU
+from .cells import QRNN as QRNN
+from .cells import RGLRU as RGLRU
+from .cells import SRU as SRU
+from .cells import IndRNN as IndRNN
+from .cells import MinGRU as MinGRU
+from .cells import MinLSTM as MinLSTM
 from .gru import AlRustGRU
 from .lstm import AlRustLSTM
 
@@ -14,7 +21,6 @@ ActivationPolicy = Literal["auto", "rust"]
 
 def set_activation_policy(policy: ActivationPolicy) -> None: ...
 def get_activation_policy() -> ActivationPolicy: ...
-
 def packed_tanh_rnn(
     x_packed: torch.Tensor,
     batch_sizes: torch.Tensor,
@@ -25,7 +31,6 @@ def packed_tanh_rnn(
     b_hh: torch.Tensor | None = None,
     backend: GemmBackend = "auto",
 ) -> tuple[torch.Tensor, torch.Tensor]: ...
-
 def rust_activation(x: torch.Tensor, kind: str) -> torch.Tensor: ...
 def gelu(x: torch.Tensor, approximate: ActivationApprox = "none") -> torch.Tensor: ...
 def silu(x: torch.Tensor) -> torch.Tensor: ...

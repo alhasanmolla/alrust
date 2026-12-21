@@ -91,6 +91,6 @@ On the test computer (Ryzen 7 5800X) this shape took 1.07 ms with PyTorch and 0.
 ## Common mistakes
 
 - **Forgetting `torch.no_grad()`.** Without it PyTorch prepares for training, and a batch of equal lengths then runs in PyTorch.
-- **Using `proj_size`.** alrust's LSTM does not have it and says so with an error.
+- **Expecting `proj_size` to be fast.** An LSTM with `proj_size` works, but always runs in PyTorch.
 
 Next: [Sequences of different lengths](4-different-lengths.md)

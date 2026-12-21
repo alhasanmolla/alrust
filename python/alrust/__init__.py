@@ -5,9 +5,11 @@ from __future__ import annotations
 
 from . import (
     _build,  # noqa: F401  (first: refuses ambiguous builds)
+    cells,
     graph,
     nn,
     router,
+    scan,
 )
 from ._alrust_rs import get_num_threads, set_num_threads, version
 from ._device import DevicePolicy, get_device_policy, set_device_policy
@@ -28,6 +30,7 @@ from .nn import (
     set_activation_policy,
     silu,
 )
+from .optimize import optimize
 
 __version__ = version()
 
@@ -47,13 +50,16 @@ __all__ = [
     "get_activation_policy",
     "get_device_policy",
     "get_num_threads",
+    "cells",
     "graph",
     "mish",
     "nn",
+    "optimize",
     "packed_tanh_rnn",
     "router",
     "sample_neighbors",
     "sample_subgraph",
+    "scan",
     "set_activation_policy",
     "set_device_policy",
     "set_num_threads",

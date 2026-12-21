@@ -42,9 +42,7 @@ class _LSTMFn(torch.autograd.Function):
 
     @staticmethod
     @once_differentiable
-    def backward(
-        ctx: Any, *grad_outputs: torch.Tensor
-    ) -> tuple[torch.Tensor | None, ...]:
+    def backward(ctx: Any, *grad_outputs: torch.Tensor) -> tuple[torch.Tensor | None, ...]:
         # PyTorch fills in zeros for outputs that were not used.
         saved = [None if t is None else _raw.plain(t) for t in ctx.saved_tensors]
         grads = tuple(_raw.plain(g) for g in grad_outputs)
@@ -68,7 +66,7 @@ class _LSTMFn(torch.autograd.Function):
 
 
 class AlRustLSTM(nn.LSTM):
-    """Drop-in replacement for ``torch.nn.LSTM``, without ``proj_size``.
+    """Drop-in replacement for ``torch.nn.LSTM``. With ``proj_size`` it always runs in PyTorch.
 
     Parameters, ``state_dict``, initialization, results and input checks are those of ``nn.LSTM``.
     """

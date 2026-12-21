@@ -159,3 +159,56 @@ First look on the development server (2 cores, AVX-512, PyTorch 2.16), Rust forc
 
 `RESEARCH-RETEST`, and worth it: this decides how many people gain from the library. It needs a gate on a real AVX-512 desktop
 or server. The H=256 inference rows also missed on this server with AVX2, where the reference machine then passed them.
+
+## R6. Batch B1: element-wise recurrences
+
+`MinGRU`, `MinLSTM`, `QRNN`, `RGLRU`, `LRU`, `IndRNN` and `SRU`, December 2026. All numbers below are from the development
+server (2 cores, AVX-512, PyTorch 2.16), `UNVERIFIED (server)`. None is the gate, which runs on the reference machine.
+
+**The parallel scan is no baseline.** The log-space scan of Feng et al. (2024) replaces the loop by `cumsum` and
+`logcumsumexp`. `python python/benchmarks/probe_parallel_scan.py` compares it with the plain PyTorch loop of
+`h = a * h + b`:
+
+| T | B | H | Parallel scan / loop | Its largest error |
+| :--- | :--- | :--- | :--- | :--- |
+| 16 | 8 | 64 | 8.4x slower | 6.9e-06 |
+| 128 | 8 | 256 | 8.6x slower | 6.3e-05 |
+| 512 | 64 | 256 | 46.0x slower | 4.0e-04 |
+
+On a CPU there is no parallel hardware for it to use, and it does several passes over the data in place of one. The first,
+cruder timing quoted in DECISIONS.md (five calls, no warm-up) gave 5x to 37x. The gate therefore compares with the loop and
+with `torch.compile` of the loop, not with this scan.
+
+**`torch.compile` fuses the loop.** In an early trial with an unfused Rust scan, the compiled loop beat Rust in dense rows
+with 16 steps: it fuses the gate arithmetic and the recurrence into one kernel per step. That is why the Rust kernels now
+fuse the gates, the recurrence and the output in one pass, forward and backward (`alrust-core/src/cells.rs`). The compiled
+loop is part of the gate; the trial below left it out (`--no-compile`) because compiling takes 10 to 25 seconds per shape on 2
+cores.
+
+**The first fused kernels were not vectorized.** Single-thread cost per value, `T=16, B=64, H=256`, in a throwaway
+micro-benchmark:
+
+| Kernel | First version | Now |
+| :--- | :--- | :--- |
+| MinGRU | 3.36 ns | 1.24 ns |
+| RG-LRU | 36.0 ns | 4.95 ns |
+| SRU | 13.98 ns | 2.45 ns |
+
+What changed, in the order it was done: (1) `exp` from the standard library is a call per value; the `f32` kernels
+use a polynomial `exp` with relative error below 1e-7 (2.6 ns to 1.1 ns per value on its own). (2) Closures do not inherit
+`#[target_feature(enable = "avx2")]`, so the loops became plain functions inlined into the AVX2 entry point; this alone
+changed little. (3) The per-column parameters were optional slices, checked for emptiness inside the loop. Their presence
+is now a constant of each cell (`Cell::COLUMNS`), so the check disappears at compile time. This last step made the
+difference: RG-LRU went from 40 ns to 4.95 ns per value, SRU from 18 ns to 2.45 ns.
+
+**Trial, all 420 rows, without `torch.compile`.** BENCHMARKS.md, B1, has every row. 395 of 420 rows reach 1.30x. All 210
+training rows pass (1.31x to 71.8x). 185 of 210 inference rows pass; the 25 misses (0.84x to 1.29x) are all at `B=64`
+or `H=256`, where both sides spend most of their time in the same matrix product: for `MinGRU`, `T=16, B=64, H=256`, the
+projection takes 66 % of the Rust layer's time (61 % at `T=128`), so even a free loop could gain at most 1.5x to 1.6x. At
+`T=128, B=64, H=256` the Rust loop alone is only 1.1x faster than PyTorch's. A likely reason, not yet measured: at that size
+both are limited by memory traffic, and both read and write the same data.
+
+**What follows.** Under the rule in DECISIONS.md a layer needs all 60 rows. If the reference machine looks like this
+server, no layer passes as it is. A narrower rule (all training rows; inference only below some size of `B x H`) would need
+to be written down first and checked on new shapes, as for the dense LSTM. That decision waits for the gate. Until then the
+layers run their PyTorch loops.

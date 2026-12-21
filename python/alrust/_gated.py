@@ -61,8 +61,9 @@ def install_native_rnn_fallback() -> None:
 
 
 def check_supported(module: nn.RNNBase) -> None:
-    if module.proj_size:
-        raise NotImplementedError(f"{type(module).__name__} does not support proj_size")
+    """Every ``nn.LSTM`` and ``nn.GRU`` configuration is accepted; those without a Rust kernel (an
+    LSTM with ``proj_size``) always run in PyTorch, see :func:`run`."""
+    del module
 
 
 def options(module: nn.RNNBase) -> dict[str, Any]:
@@ -86,6 +87,8 @@ def run(
 ) -> tuple[torch.Tensor | PackedSequence, Any] | None:
     """Run ``kernel`` the way ``nn.LSTM`` and ``nn.GRU`` are called, or return ``None`` if this call
     belongs to PyTorch. ``hx`` is a tensor, or a tuple if there are several ``states``."""
+    if getattr(module, "proj_size", 0):
+        return None  # projection LSTM: no Rust kernel
     data = input.data if isinstance(input, PackedSequence) else input
     if isinstance(input, PackedSequence):
         steps, batch = len(input.batch_sizes), int(input.batch_sizes[0])

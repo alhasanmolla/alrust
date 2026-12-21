@@ -15,6 +15,10 @@ use alrust_core::activations::{
     ACTIVATION_PAR_THRESHOLD, ActivationKind, activation_backward, activation_backward_into,
     activation_forward, activation_forward_into,
 };
+use alrust_core::cells::{
+    Cell, CellGrads, CellInput, IndRnn, MinGru, MinLstm, Qrnn, RgLru, Sru, cell_backward,
+    cell_forward,
+};
 use alrust_core::error::AlRustError;
 use alrust_core::gemm::{GemmBackend, KernelFloat};
 use alrust_core::graph::{SAMPLE_PAR_THRESHOLD, csr_sample_neighbors, csr_sample_subgraph};
@@ -29,6 +33,10 @@ use alrust_core::rnn::{
     PreparedRnnWeights, RnnGradsMut, jagged_layout, jagged_tanh_rnn_forward_into,
     packed_tanh_rnn_backward, packed_tanh_rnn_backward_into, packed_tanh_rnn_forward,
     packed_tanh_rnn_forward_into, packed_tanh_rnn_forward_prepared, rnn_may_parallelize,
+};
+use alrust_core::scan::{
+    Lanes, complex_scan_backward, complex_scan_columns_backward, complex_scan_columns_forward,
+    complex_scan_forward, linear_scan_backward, linear_scan_forward, scan_may_parallelize,
 };
 use alrust_core::stack::{Columns, copy_may_parallelize, copy_rows, reversed_rows};
 use numpy::ndarray::{Array, IxDyn};
@@ -1511,6 +1519,456 @@ fn copy_rows_at(
     }
 }
 
+// ---------------------------------------------------------------------------------------------
+// Element-wise recurrences (alrust/scan.py). Sizes of all tensors follow from `steps` and `width`:
+// `(tokens, width)` for sequences, `(batch, width)` for states, `(width,)` for parameters.
+// ---------------------------------------------------------------------------------------------
+
+fn scan_lanes(steps: (usize, usize), packed: bool, width: usize) -> PyResult<Lanes> {
+    let batch_sizes = lstm_shape(steps, packed, (0, 0, 0, 0)).batch_sizes()?;
+    Lanes::new(&batch_sizes, width).map_err(to_py_err)
+}
+
+/// Value counts of a sequence tensor and of a state tensor.
+fn scan_sizes(lanes: &Lanes, width: usize) -> (usize, usize) {
+    (lanes.tokens() * width, lanes.batch() * width)
+}
+
+fn linear_scan_fwd_typed<T: KernelFloat>(
+    py: Python<'_>,
+    complex: bool,
+    lanes: Lanes,
+    width: usize,
+    (a, b, h_0): (usize, usize, usize),
+    (h, h_n): (usize, usize),
+) -> PyResult<()> {
+    let (n, s) = scan_sizes(&lanes, width);
+    // SAFETY: `_raw.py` passes addresses of live contiguous CPU tensors of these sizes; the outputs
+    // were just allocated and are not aliased.
+    let (a, b, h_0, h, h_n) = unsafe {
+        (
+            input_at::<T>(a, n)?,
+            input_at::<T>(b, n)?,
+            input_at::<T>(h_0, s)?,
+            output_at::<T>(h, n)?,
+            output_at::<T>(h_n, s)?,
+        )
+    };
+    run_detached(py, scan_may_parallelize(lanes.tokens(), width), || {
+        if complex {
+            complex_scan_forward(&lanes, a, b, h_0, h, h_n)
+        } else {
+            linear_scan_forward(&lanes, a, b, h_0, h, h_n)
+        }
+    })
+}
+
+/// `h_t = a_t * h_{t-1} + b_t`; with `complex`, values are (real, imaginary) pairs.
+#[pyfunction]
+#[allow(clippy::too_many_arguments)]
+fn linear_scan_fwd_at(
+    py: Python<'_>,
+    double: bool,
+    complex: bool,
+    steps: (usize, usize),
+    packed: bool,
+    width: usize,
+    inputs: (usize, usize, usize),
+    outputs: (usize, usize),
+) -> PyResult<()> {
+    let lanes = scan_lanes(steps, packed, width)?;
+    if double {
+        linear_scan_fwd_typed::<f64>(py, complex, lanes, width, inputs, outputs)
+    } else {
+        linear_scan_fwd_typed::<f32>(py, complex, lanes, width, inputs, outputs)
+    }
+}
+
+fn linear_scan_bwd_typed<T: KernelFloat>(
+    py: Python<'_>,
+    complex: bool,
+    lanes: Lanes,
+    width: usize,
+    (a, h_0, h, grad_h, grad_h_n): (usize, usize, usize, usize, usize),
+    (grad_a, grad_b, grad_h_0): (usize, usize, usize),
+) -> PyResult<()> {
+    let (n, s) = scan_sizes(&lanes, width);
+    // SAFETY: as in `linear_scan_fwd_typed`.
+    let (a, h_0, h, grad_h, grad_h_n, grad_a, grad_b, grad_h_0) = unsafe {
+        (
+            input_at::<T>(a, n)?,
+            input_at::<T>(h_0, s)?,
+            input_at::<T>(h, n)?,
+            input_at::<T>(grad_h, n)?,
+            input_at::<T>(grad_h_n, s)?,
+            output_at::<T>(grad_a, n)?,
+            output_at::<T>(grad_b, n)?,
+            output_at::<T>(grad_h_0, s)?,
+        )
+    };
+    run_detached(py, scan_may_parallelize(lanes.tokens(), width), || {
+        let f = if complex {
+            complex_scan_backward
+        } else {
+            linear_scan_backward
+        };
+        f(
+            &lanes, a, h_0, h, grad_h, grad_h_n, grad_a, grad_b, grad_h_0,
+        )
+    })
+}
+
+#[pyfunction]
+#[allow(clippy::too_many_arguments)]
+fn linear_scan_bwd_at(
+    py: Python<'_>,
+    double: bool,
+    complex: bool,
+    steps: (usize, usize),
+    packed: bool,
+    width: usize,
+    inputs: (usize, usize, usize, usize, usize),
+    outputs: (usize, usize, usize),
+) -> PyResult<()> {
+    let lanes = scan_lanes(steps, packed, width)?;
+    if double {
+        linear_scan_bwd_typed::<f64>(py, complex, lanes, width, inputs, outputs)
+    } else {
+        linear_scan_bwd_typed::<f32>(py, complex, lanes, width, inputs, outputs)
+    }
+}
+
+fn complex_columns_fwd_typed<T: KernelFloat>(
+    py: Python<'_>,
+    lanes: Lanes,
+    width: usize,
+    (a, b, h_0): (usize, usize, usize),
+    (h, h_n): (usize, usize),
+) -> PyResult<()> {
+    let (n, s) = scan_sizes(&lanes, width);
+    // SAFETY: as in `linear_scan_fwd_typed`; `a` has `width` values.
+    let (a, b, h_0, h, h_n) = unsafe {
+        (
+            input_at::<T>(a, width)?,
+            input_at::<T>(b, n)?,
+            input_at::<T>(h_0, s)?,
+            output_at::<T>(h, n)?,
+            output_at::<T>(h_n, s)?,
+        )
+    };
+    run_detached(py, scan_may_parallelize(lanes.tokens(), width), || {
+        complex_scan_columns_forward(&lanes, a, b, h_0, h, h_n)
+    })
+}
+
+/// Complex scan with one `a` per column: `(a, b, h_0)` -> `(h, h_n)`.
+#[pyfunction]
+#[allow(clippy::too_many_arguments)]
+fn complex_columns_fwd_at(
+    py: Python<'_>,
+    double: bool,
+    steps: (usize, usize),
+    packed: bool,
+    width: usize,
+    inputs: (usize, usize, usize),
+    outputs: (usize, usize),
+) -> PyResult<()> {
+    let lanes = scan_lanes(steps, packed, width)?;
+    if double {
+        complex_columns_fwd_typed::<f64>(py, lanes, width, inputs, outputs)
+    } else {
+        complex_columns_fwd_typed::<f32>(py, lanes, width, inputs, outputs)
+    }
+}
+
+fn complex_columns_bwd_typed<T: KernelFloat>(
+    py: Python<'_>,
+    lanes: Lanes,
+    width: usize,
+    (a, h_0, h, grad_h, grad_h_n): (usize, usize, usize, usize, usize),
+    (grad_a, grad_b, grad_h_0): (usize, usize, usize),
+) -> PyResult<()> {
+    let (n, s) = scan_sizes(&lanes, width);
+    // SAFETY: as in `complex_columns_fwd_typed`; `grad_a` has one value per lane of a state.
+    let (a, h_0, h, grad_h, grad_h_n, grad_a, grad_b, grad_h_0) = unsafe {
+        (
+            input_at::<T>(a, width)?,
+            input_at::<T>(h_0, s)?,
+            input_at::<T>(h, n)?,
+            input_at::<T>(grad_h, n)?,
+            input_at::<T>(grad_h_n, s)?,
+            output_at::<T>(grad_a, s)?,
+            output_at::<T>(grad_b, n)?,
+            output_at::<T>(grad_h_0, s)?,
+        )
+    };
+    run_detached(py, scan_may_parallelize(lanes.tokens(), width), || {
+        complex_scan_columns_backward(
+            &lanes, a, h_0, h, grad_h, grad_h_n, grad_a, grad_b, grad_h_0,
+        )
+    })
+}
+
+#[pyfunction]
+#[allow(clippy::too_many_arguments)]
+fn complex_columns_bwd_at(
+    py: Python<'_>,
+    double: bool,
+    steps: (usize, usize),
+    packed: bool,
+    width: usize,
+    inputs: (usize, usize, usize, usize, usize),
+    outputs: (usize, usize, usize),
+) -> PyResult<()> {
+    let lanes = scan_lanes(steps, packed, width)?;
+    if double {
+        complex_columns_bwd_typed::<f64>(py, lanes, width, inputs, outputs)
+    } else {
+        complex_columns_bwd_typed::<f32>(py, lanes, width, inputs, outputs)
+    }
+}
+
+/// Addresses of a fused cell's inputs: `u`, `x`, two per-column parameters and `s_0`. Absent ones
+/// are 0.
+type CellAddrs = (usize, usize, usize, usize, usize);
+
+/// Value counts of the inputs and outputs of cell `C`: `(u, x, parameter, sequence, state)`.
+fn cell_sizes<T: KernelFloat, C: Cell<T>>(
+    lanes: &Lanes,
+    width: usize,
+) -> (usize, usize, [usize; 2], usize, usize) {
+    let (n, s) = scan_sizes(lanes, width);
+    let params = [
+        if C::PARAMS >= 1 { width } else { 0 },
+        if C::PARAMS >= 2 { width } else { 0 },
+    ];
+    (C::K * n, if C::X { n } else { 0 }, params, n, s)
+}
+
+fn cell_fwd_typed<T: KernelFloat, C: Cell<T>>(
+    py: Python<'_>,
+    cell: C,
+    lanes: Lanes,
+    width: usize,
+    (u, x, _, _, s_0): CellAddrs,
+    (s, y, s_n): (usize, usize, usize),
+) -> PyResult<()> {
+    let (nu, nx, _, n, st) = cell_sizes::<T, C>(&lanes, width);
+    // SAFETY: `_raw.py` passes addresses of live contiguous CPU tensors of these sizes (0 for
+    // absent ones, which get length 0); the outputs were just allocated and are not aliased.
+    let (u, x, s_0, s, y, s_n) = unsafe {
+        (
+            input_at::<T>(u, nu)?,
+            input_at::<T>(x, nx)?,
+            input_at::<T>(s_0, st)?,
+            output_at::<T>(s, n)?,
+            output_at::<T>(y, if C::OUTPUT { n } else { 0 })?,
+            output_at::<T>(s_n, st)?,
+        )
+    };
+    run_detached(py, scan_may_parallelize(lanes.tokens(), width), || {
+        cell_forward(&cell, &lanes, CellInput { u, x, s_0 }, s, y, s_n)
+    })
+}
+
+type CellBwdAddrs = (usize, usize, usize, usize, usize, usize, usize, usize);
+
+fn cell_bwd_typed<T: KernelFloat, C: Cell<T>>(
+    py: Python<'_>,
+    cell: C,
+    lanes: Lanes,
+    width: usize,
+    (u, x, _, _, s_0, s, g_y, g_s_n): CellBwdAddrs,
+    (gu, gx, g1, g2, g0): CellAddrs,
+) -> PyResult<()> {
+    let (nu, nx, [p1, p2], n, st) = cell_sizes::<T, C>(&lanes, width);
+    let lane = |p: usize| if p == 0 { 0 } else { st };
+    // SAFETY: as in `cell_fwd_typed`; parameter gradients have one value per lane of a state.
+    let (u, x, s_0, s, g_y, g_s_n) = unsafe {
+        (
+            input_at::<T>(u, nu)?,
+            input_at::<T>(x, nx)?,
+            input_at::<T>(s_0, st)?,
+            input_at::<T>(s, n)?,
+            input_at::<T>(g_y, n)?,
+            input_at::<T>(g_s_n, st)?,
+        )
+    };
+    // SAFETY: as above, outputs.
+    let grads = unsafe {
+        CellGrads {
+            u: output_at::<T>(gu, nu)?,
+            x: output_at::<T>(gx, nx)?,
+            p1: output_at::<T>(g1, lane(p1))?,
+            p2: output_at::<T>(g2, lane(p2))?,
+            s_0: output_at::<T>(g0, st)?,
+        }
+    };
+    run_detached(py, scan_may_parallelize(lanes.tokens(), width), || {
+        cell_backward(&cell, &lanes, CellInput { u, x, s_0 }, s, g_y, g_s_n, grads)
+    })
+}
+
+/// The per-column parameters `(p1, p2)` of a cell, `width` values each where the cell has them.
+///
+/// # Safety
+/// As [`input_at`].
+unsafe fn cell_params<'a, T>(
+    (p1, p2): (usize, usize),
+    counts: [usize; 2],
+) -> PyResult<(&'a [T], &'a [T])> {
+    // SAFETY: promised by the caller.
+    unsafe { Ok((input_at::<T>(p1, counts[0])?, input_at::<T>(p2, counts[1])?)) }
+}
+
+/// Calls `$run::<T, Cell>(py, cell, ...)` for the cell named `$kind`.
+macro_rules! with_cell {
+    ($T:ty, $kind:expr, $c:expr, $lanes:expr, $width:expr, $params:expr, $run:ident, $($rest:expr),*) => {{
+        let w = $width;
+        let params: (usize, usize) = $params;
+        let one = [w, 0];
+        let two = [w, w];
+        match $kind {
+            "mingru" => $run::<$T, MinGru>($($rest,)* MinGru, $lanes, w, ),
+            "minlstm" => $run::<$T, MinLstm>($($rest,)* MinLstm, $lanes, w, ),
+            "qrnn" => $run::<$T, Qrnn>($($rest,)* Qrnn, $lanes, w, ),
+            "rglru" => {
+                // SAFETY: `_raw.py` passes the address of a live `(width,)` tensor.
+                let (lambda, _) = unsafe { cell_params::<$T>(params, one)? };
+                let cell = RgLru::new(lambda, <$T>::from_f64($c));
+                $run::<$T, RgLru<$T>>($($rest,)* cell, $lanes, w, )
+            }
+            "indrnn_relu" | "indrnn_tanh" => {
+                // SAFETY: as above.
+                let (v, _) = unsafe { cell_params::<$T>(params, one)? };
+                let cell = IndRnn { v: v.to_vec(), relu: $kind == "indrnn_relu" };
+                $run::<$T, IndRnn<$T>>($($rest,)* cell, $lanes, w, )
+            }
+            "sru" => {
+                // SAFETY: as above, two parameters.
+                let (v_f, v_r) = unsafe { cell_params::<$T>(params, two)? };
+                let cell = Sru { v_f: v_f.to_vec(), v_r: v_r.to_vec() };
+                $run::<$T, Sru<$T>>($($rest,)* cell, $lanes, w, )
+            }
+            other => Err(PyValueError::new_err(format!("unknown cell {other:?}"))),
+        }
+    }};
+}
+
+/// Forward pass of a fused cell. Inputs `(u, x, p1, p2, s_0)`, outputs `(s, y, s_n)`; `c` is the
+/// constant of RG-LRU.
+#[pyfunction]
+#[allow(clippy::too_many_arguments)]
+fn cell_fwd_at(
+    py: Python<'_>,
+    double: bool,
+    kind: &str,
+    steps: (usize, usize),
+    packed: bool,
+    width: usize,
+    c: f64,
+    inputs: CellAddrs,
+    outputs: (usize, usize, usize),
+) -> PyResult<()> {
+    let lanes = scan_lanes(steps, packed, width)?;
+    let params = (inputs.2, inputs.3);
+    if double {
+        with_cell!(
+            f64,
+            kind,
+            c,
+            lanes,
+            width,
+            params,
+            cell_fwd_typed_args,
+            py,
+            inputs,
+            outputs
+        )
+    } else {
+        with_cell!(
+            f32,
+            kind,
+            c,
+            lanes,
+            width,
+            params,
+            cell_fwd_typed_args,
+            py,
+            inputs,
+            outputs
+        )
+    }
+}
+
+fn cell_fwd_typed_args<T: KernelFloat, C: Cell<T>>(
+    py: Python<'_>,
+    inputs: CellAddrs,
+    outputs: (usize, usize, usize),
+    cell: C,
+    lanes: Lanes,
+    width: usize,
+) -> PyResult<()> {
+    cell_fwd_typed::<T, C>(py, cell, lanes, width, inputs, outputs)
+}
+
+fn cell_bwd_typed_args<T: KernelFloat, C: Cell<T>>(
+    py: Python<'_>,
+    inputs: CellBwdAddrs,
+    outputs: CellAddrs,
+    cell: C,
+    lanes: Lanes,
+    width: usize,
+) -> PyResult<()> {
+    cell_bwd_typed::<T, C>(py, cell, lanes, width, inputs, outputs)
+}
+
+/// Backward pass of a fused cell. Inputs `(u, x, p1, p2, s_0, s, g_y, g_s_n)`, outputs the
+/// gradients of `(u, x, p1, p2, s_0)`.
+#[pyfunction]
+#[allow(clippy::too_many_arguments)]
+fn cell_bwd_at(
+    py: Python<'_>,
+    double: bool,
+    kind: &str,
+    steps: (usize, usize),
+    packed: bool,
+    width: usize,
+    c: f64,
+    inputs: CellBwdAddrs,
+    outputs: CellAddrs,
+) -> PyResult<()> {
+    let lanes = scan_lanes(steps, packed, width)?;
+    let params = (inputs.2, inputs.3);
+    if double {
+        with_cell!(
+            f64,
+            kind,
+            c,
+            lanes,
+            width,
+            params,
+            cell_bwd_typed_args,
+            py,
+            inputs,
+            outputs
+        )
+    } else {
+        with_cell!(
+            f32,
+            kind,
+            c,
+            lanes,
+            width,
+            params,
+            cell_bwd_typed_args,
+            py,
+            inputs,
+            outputs
+        )
+    }
+}
+
 #[pyfunction]
 #[pyo3(signature = (indptr, indices, seeds, fanout, replace=false, rng_seed=0))]
 fn csr_sample_neighbors_py<'py>(
@@ -1776,6 +2234,12 @@ fn _alrust_rs(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add_function(wrap_pyfunction!(gru_fwd_at, m)?)?;
     m.add_function(wrap_pyfunction!(gru_bwd_at, m)?)?;
     m.add_function(wrap_pyfunction!(copy_rows_at, m)?)?;
+    m.add_function(wrap_pyfunction!(linear_scan_fwd_at, m)?)?;
+    m.add_function(wrap_pyfunction!(linear_scan_bwd_at, m)?)?;
+    m.add_function(wrap_pyfunction!(complex_columns_fwd_at, m)?)?;
+    m.add_function(wrap_pyfunction!(complex_columns_bwd_at, m)?)?;
+    m.add_function(wrap_pyfunction!(cell_fwd_at, m)?)?;
+    m.add_function(wrap_pyfunction!(cell_bwd_at, m)?)?;
     m.add_function(wrap_pyfunction!(csr_sample_subgraph_py, m)?)?;
     m.add_function(wrap_pyfunction!(hop_seed, m)?)?;
     m.add_function(wrap_pyfunction!(panic_for_tests, m)?)?;

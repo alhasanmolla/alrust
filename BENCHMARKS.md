@@ -675,6 +675,494 @@ padding would add half or more (1.7 times the size above H=128).
 
 ---
 
+## B1 — layers with an element-wise time loop
+
+`MinGRU`, `MinLSTM`, `QRNN`, `RGLRU`, `LRU`, `IndRNN` and `SRU` (`alrust.nn`). The rule was fixed before any gate
+measurement: see [DECISIONS.md, Batch B1](DECISIONS.md#batch-b1-layers-with-an-element-wise-time-loop). In short: 60 rows
+per layer, each must reach 1.30x against the faster of the PyTorch loop and that loop under `torch.compile`.
+
+**Status: `UNVERIFIED`.** The gate has not run on the reference machine yet. Until it passes,
+`router.SCAN_CAPABILITIES` is empty and every one of these layers runs its PyTorch loop, on every CPU.
+
+### Gate (reference machine)
+
+<!-- b1-scan:begin -->
+Not run yet. Command: `python python/benchmarks/bench_b1_scan.py --update-benchmarks`.
+<!-- b1-scan:end -->
+
+### Information only (development server)
+
+<!-- b1-scan-trial:begin -->
+**Information only, not the gate**. **VERIFIED (local)** 2026-12-22 03:26, `python python/benchmarks/bench_b1_scan.py --no-compile`. Linux-6.18.44-fc-v3140-x86_64-with-glibc2.39, x86_64, Python 3.13.18, PyTorch 2.16.0+cu132, 2 threads, CPU capability AVX512, 35 minutes.
+
+| Layer | Rows passed | Speedup | Median | Result |
+| :--- | :--- | :--- | :--- | :--- |
+| MinGRU | 56 of 60 | 0.84x to 50.24x | 3.53x | `NOT ADOPTED` |
+| MinLSTM | 56 of 60 | 1.09x to 30.89x | 3.30x | `NOT ADOPTED` |
+| QRNN | 51 of 60 | 1.02x to 19.45x | 2.10x | `NOT ADOPTED` |
+| RGLRU | 56 of 60 | 1.05x to 29.65x | 2.73x | `NOT ADOPTED` |
+| LRU | 59 of 60 | 1.23x to 41.38x | 3.54x | `NOT ADOPTED` |
+| IndRNN | 58 of 60 | 1.12x to 41.05x | 3.83x | `NOT ADOPTED` |
+| SRU | 59 of 60 | 1.22x to 71.78x | 5.00x | `NOT ADOPTED` |
+
+#### MinGRU
+
+| Shape | Mode | `alrust` (ms) | PyTorch loop (ms) | `torch.compile` (ms) | Speedup | Status |
+| :--- | :--- | :--- | :--- | :--- | :--- | :--- |
+| dense T=16 B=1 H=64 | inference | 0.0528 | 0.1643 | — | 3.11x | `PASS` |
+| dense T=16 B=1 H=64 | training | 0.3158 | 1.1868 | — | 3.76x | `PASS` |
+| dense T=16 B=1 H=256 | inference | 0.1164 | 0.2513 | — | 2.16x | `PASS` |
+| dense T=16 B=1 H=256 | training | 0.6299 | 1.3903 | — | 2.21x | `PASS` |
+| dense T=16 B=8 H=64 | inference | 0.0836 | 0.2948 | — | 3.53x | `PASS` |
+| dense T=16 B=8 H=64 | training | 0.8138 | 2.0043 | — | 2.46x | `PASS` |
+| dense T=16 B=8 H=256 | inference | 0.5074 | 0.8033 | — | 1.58x | `PASS` |
+| dense T=16 B=8 H=256 | training | 1.4242 | 2.4978 | — | 1.75x | `PASS` |
+| dense T=16 B=64 H=64 | inference | 0.3868 | 0.5940 | — | 1.54x | `PASS` |
+| dense T=16 B=64 H=64 | training | 1.2971 | 2.8059 | — | 2.16x | `PASS` |
+| dense T=16 B=64 H=256 | inference | 2.6389 | 2.2143 | — | 0.84x | `BELOW GATE` |
+| dense T=16 B=64 H=256 | training | 4.9536 | 8.7318 | — | 1.76x | `PASS` |
+| dense T=128 B=1 H=64 | inference | 0.0901 | 0.9629 | — | 10.69x | `PASS` |
+| dense T=128 B=1 H=64 | training | 0.5449 | 6.7914 | — | 12.46x | `PASS` |
+| dense T=128 B=1 H=256 | inference | 0.3869 | 1.5027 | — | 3.88x | `PASS` |
+| dense T=128 B=1 H=256 | training | 1.1904 | 8.7786 | — | 7.37x | `PASS` |
+| dense T=128 B=8 H=64 | inference | 0.3659 | 1.5187 | — | 4.15x | `PASS` |
+| dense T=128 B=8 H=64 | training | 1.4681 | 12.9127 | — | 8.80x | `PASS` |
+| dense T=128 B=8 H=256 | inference | 2.2118 | 3.8757 | — | 1.75x | `PASS` |
+| dense T=128 B=8 H=256 | training | 5.9157 | 33.4046 | — | 5.65x | `PASS` |
+| dense T=128 B=64 H=64 | inference | 2.0911 | 3.7233 | — | 1.78x | `PASS` |
+| dense T=128 B=64 H=64 | training | 6.3985 | 68.1201 | — | 10.65x | `PASS` |
+| dense T=128 B=64 H=256 | inference | 17.0234 | 19.5709 | — | 1.15x | `BELOW GATE` |
+| dense T=128 B=64 H=256 | training | 41.8052 | 277.1208 | — | 6.63x | `PASS` |
+| dense T=512 B=1 H=64 | inference | 0.1934 | 4.0578 | — | 20.98x | `PASS` |
+| dense T=512 B=1 H=64 | training | 0.8877 | 39.0808 | — | 44.03x | `PASS` |
+| dense T=512 B=1 H=256 | inference | 1.1308 | 5.3692 | — | 4.75x | `PASS` |
+| dense T=512 B=1 H=256 | training | 3.1891 | 81.7967 | — | 25.65x | `PASS` |
+| dense T=512 B=8 H=64 | inference | 1.3663 | 8.3912 | — | 6.14x | `PASS` |
+| dense T=512 B=8 H=64 | training | 3.3532 | 99.9354 | — | 29.80x | `PASS` |
+| dense T=512 B=8 H=256 | inference | 7.7371 | 18.5364 | — | 2.40x | `PASS` |
+| dense T=512 B=8 H=256 | training | 23.0873 | 535.7335 | — | 23.20x | `PASS` |
+| dense T=512 B=64 H=64 | inference | 7.8236 | 17.6076 | — | 2.25x | `PASS` |
+| dense T=512 B=64 H=64 | training | 21.7602 | 823.0410 | — | 37.82x | `PASS` |
+| dense T=512 B=64 H=256 | inference | 70.9856 | 95.8852 | — | 1.35x | `PASS` |
+| dense T=512 B=64 H=256 | training | 163.5311 | 4348.7856 | — | 26.59x | `PASS` |
+| packed T=16 B=8 H=64 | inference | 0.1244 | 0.3289 | — | 2.64x | `PASS` |
+| packed T=16 B=8 H=64 | training | 0.7078 | 1.7041 | — | 2.41x | `PASS` |
+| packed T=16 B=8 H=256 | inference | 0.3940 | 0.6601 | — | 1.68x | `PASS` |
+| packed T=16 B=8 H=256 | training | 1.3461 | 2.7622 | — | 2.05x | `PASS` |
+| packed T=16 B=64 H=64 | inference | 0.2614 | 0.5160 | — | 1.97x | `PASS` |
+| packed T=16 B=64 H=64 | training | 1.2438 | 3.0803 | — | 2.48x | `PASS` |
+| packed T=16 B=64 H=256 | inference | 1.4094 | 1.7672 | — | 1.25x | `BELOW GATE` |
+| packed T=16 B=64 H=256 | training | 3.8078 | 6.8213 | — | 1.79x | `PASS` |
+| packed T=128 B=8 H=64 | inference | 0.2711 | 1.6459 | — | 6.07x | `PASS` |
+| packed T=128 B=8 H=64 | training | 1.0847 | 12.9804 | — | 11.97x | `PASS` |
+| packed T=128 B=8 H=256 | inference | 1.5821 | 2.7262 | — | 1.72x | `PASS` |
+| packed T=128 B=8 H=256 | training | 3.2204 | 17.1773 | — | 5.33x | `PASS` |
+| packed T=128 B=64 H=64 | inference | 1.4731 | 3.7647 | — | 2.56x | `PASS` |
+| packed T=128 B=64 H=64 | training | 3.8303 | 39.5433 | — | 10.32x | `PASS` |
+| packed T=128 B=64 H=256 | inference | 15.2044 | 19.6428 | — | 1.29x | `BELOW GATE` |
+| packed T=128 B=64 H=256 | training | 24.8755 | 201.5203 | — | 8.10x | `PASS` |
+| packed T=512 B=8 H=64 | inference | 1.0940 | 8.6939 | — | 7.95x | `PASS` |
+| packed T=512 B=8 H=64 | training | 3.2297 | 90.7369 | — | 28.09x | `PASS` |
+| packed T=512 B=8 H=256 | inference | 5.9170 | 12.2957 | — | 2.08x | `PASS` |
+| packed T=512 B=8 H=256 | training | 14.4136 | 358.6921 | — | 24.89x | `PASS` |
+| packed T=512 B=64 H=64 | inference | 4.9294 | 16.7054 | — | 3.39x | `PASS` |
+| packed T=512 B=64 H=64 | training | 11.7582 | 590.7772 | — | 50.24x | `PASS` |
+| packed T=512 B=64 H=256 | inference | 40.3670 | 61.8793 | — | 1.53x | `PASS` |
+| packed T=512 B=64 H=256 | training | 109.9254 | 2649.4485 | — | 24.10x | `PASS` |
+
+#### MinLSTM
+
+| Shape | Mode | `alrust` (ms) | PyTorch loop (ms) | `torch.compile` (ms) | Speedup | Status |
+| :--- | :--- | :--- | :--- | :--- | :--- | :--- |
+| dense T=16 B=1 H=64 | inference | 0.0684 | 0.2594 | — | 3.79x | `PASS` |
+| dense T=16 B=1 H=64 | training | 0.4803 | 1.6534 | — | 3.44x | `PASS` |
+| dense T=16 B=1 H=256 | inference | 0.1839 | 0.4848 | — | 2.64x | `PASS` |
+| dense T=16 B=1 H=256 | training | 0.8201 | 1.8019 | — | 2.20x | `PASS` |
+| dense T=16 B=8 H=64 | inference | 0.1263 | 0.4210 | — | 3.33x | `PASS` |
+| dense T=16 B=8 H=64 | training | 0.6408 | 1.7483 | — | 2.73x | `PASS` |
+| dense T=16 B=8 H=256 | inference | 0.6423 | 0.9122 | — | 1.42x | `PASS` |
+| dense T=16 B=8 H=256 | training | 1.7155 | 3.0708 | — | 1.79x | `PASS` |
+| dense T=16 B=64 H=64 | inference | 0.5190 | 0.7311 | — | 1.41x | `PASS` |
+| dense T=16 B=64 H=64 | training | 1.7934 | 3.3300 | — | 1.86x | `PASS` |
+| dense T=16 B=64 H=256 | inference | 2.7735 | 3.1588 | — | 1.14x | `BELOW GATE` |
+| dense T=16 B=64 H=256 | training | 6.5310 | 11.8473 | — | 1.81x | `PASS` |
+| dense T=128 B=1 H=64 | inference | 0.1069 | 0.9225 | — | 8.63x | `PASS` |
+| dense T=128 B=1 H=64 | training | 0.4068 | 5.4865 | — | 13.49x | `PASS` |
+| dense T=128 B=1 H=256 | inference | 0.4884 | 1.5101 | — | 3.09x | `PASS` |
+| dense T=128 B=1 H=256 | training | 1.7578 | 11.3422 | — | 6.45x | `PASS` |
+| dense T=128 B=8 H=64 | inference | 0.5960 | 1.9641 | — | 3.30x | `PASS` |
+| dense T=128 B=8 H=64 | training | 1.9703 | 9.8509 | — | 5.00x | `PASS` |
+| dense T=128 B=8 H=256 | inference | 2.9890 | 4.0505 | — | 1.36x | `PASS` |
+| dense T=128 B=8 H=256 | training | 6.9710 | 32.4052 | — | 4.65x | `PASS` |
+| dense T=128 B=64 H=64 | inference | 2.8548 | 4.7976 | — | 1.68x | `PASS` |
+| dense T=128 B=64 H=64 | training | 8.6976 | 67.7202 | — | 7.79x | `PASS` |
+| dense T=128 B=64 H=256 | inference | 28.1517 | 35.3784 | — | 1.26x | `BELOW GATE` |
+| dense T=128 B=64 H=256 | training | 58.8995 | 254.4183 | — | 4.32x | `PASS` |
+| dense T=512 B=1 H=64 | inference | 0.2309 | 3.4679 | — | 15.02x | `PASS` |
+| dense T=512 B=1 H=64 | training | 1.2132 | 32.8094 | — | 27.04x | `PASS` |
+| dense T=512 B=1 H=256 | inference | 2.1935 | 6.6141 | — | 3.02x | `PASS` |
+| dense T=512 B=1 H=256 | training | 4.5617 | 70.3322 | — | 15.42x | `PASS` |
+| dense T=512 B=8 H=64 | inference | 2.0502 | 8.0237 | — | 3.91x | `PASS` |
+| dense T=512 B=8 H=64 | training | 4.2092 | 81.4530 | — | 19.35x | `PASS` |
+| dense T=512 B=8 H=256 | inference | 12.9443 | 16.4809 | — | 1.27x | `BELOW GATE` |
+| dense T=512 B=8 H=256 | training | 35.0358 | 446.4206 | — | 12.74x | `PASS` |
+| dense T=512 B=64 H=64 | inference | 12.0284 | 23.0596 | — | 1.92x | `PASS` |
+| dense T=512 B=64 H=64 | training | 34.3821 | 879.4357 | — | 25.58x | `PASS` |
+| dense T=512 B=64 H=256 | inference | 85.6234 | 173.0388 | — | 2.02x | `PASS` |
+| dense T=512 B=64 H=256 | training | 197.9968 | 3949.4391 | — | 19.95x | `PASS` |
+| packed T=16 B=8 H=64 | inference | 0.1190 | 0.2955 | — | 2.48x | `PASS` |
+| packed T=16 B=8 H=64 | training | 0.4014 | 1.3538 | — | 3.37x | `PASS` |
+| packed T=16 B=8 H=256 | inference | 0.6014 | 0.9620 | — | 1.60x | `PASS` |
+| packed T=16 B=8 H=256 | training | 1.3710 | 3.1580 | — | 2.30x | `PASS` |
+| packed T=16 B=64 H=64 | inference | 0.3921 | 0.6541 | — | 1.67x | `PASS` |
+| packed T=16 B=64 H=64 | training | 1.5311 | 3.1438 | — | 2.05x | `PASS` |
+| packed T=16 B=64 H=256 | inference | 2.2486 | 2.4550 | — | 1.09x | `BELOW GATE` |
+| packed T=16 B=64 H=256 | training | 4.7603 | 8.0984 | — | 1.70x | `PASS` |
+| packed T=128 B=8 H=64 | inference | 0.3981 | 2.1880 | — | 5.50x | `PASS` |
+| packed T=128 B=8 H=64 | training | 1.3269 | 11.2917 | — | 8.51x | `PASS` |
+| packed T=128 B=8 H=256 | inference | 2.2471 | 3.5663 | — | 1.59x | `PASS` |
+| packed T=128 B=8 H=256 | training | 5.9188 | 23.7102 | — | 4.01x | `PASS` |
+| packed T=128 B=64 H=64 | inference | 1.6663 | 3.6544 | — | 2.19x | `PASS` |
+| packed T=128 B=64 H=64 | training | 5.5275 | 44.4405 | — | 8.04x | `PASS` |
+| packed T=128 B=64 H=256 | inference | 16.0033 | 21.3437 | — | 1.33x | `PASS` |
+| packed T=128 B=64 H=256 | training | 35.2885 | 202.2254 | — | 5.73x | `PASS` |
+| packed T=512 B=8 H=64 | inference | 1.3650 | 6.4354 | — | 4.71x | `PASS` |
+| packed T=512 B=8 H=64 | training | 3.9104 | 73.7329 | — | 18.86x | `PASS` |
+| packed T=512 B=8 H=256 | inference | 9.6954 | 15.2388 | — | 1.57x | `PASS` |
+| packed T=512 B=8 H=256 | training | 20.2568 | 353.7173 | — | 17.46x | `PASS` |
+| packed T=512 B=64 H=64 | inference | 7.8806 | 20.0633 | — | 2.55x | `PASS` |
+| packed T=512 B=64 H=64 | training | 18.2944 | 565.0542 | — | 30.89x | `PASS` |
+| packed T=512 B=64 H=256 | inference | 57.1887 | 89.9138 | — | 1.57x | `PASS` |
+| packed T=512 B=64 H=256 | training | 123.2268 | 2067.6817 | — | 16.78x | `PASS` |
+
+#### QRNN
+
+| Shape | Mode | `alrust` (ms) | PyTorch loop (ms) | `torch.compile` (ms) | Speedup | Status |
+| :--- | :--- | :--- | :--- | :--- | :--- | :--- |
+| dense T=16 B=1 H=64 | inference | 0.0960 | 0.2240 | — | 2.33x | `PASS` |
+| dense T=16 B=1 H=64 | training | 0.4101 | 1.1490 | — | 2.80x | `PASS` |
+| dense T=16 B=1 H=256 | inference | 0.4461 | 0.6414 | — | 1.44x | `PASS` |
+| dense T=16 B=1 H=256 | training | 1.2599 | 1.7894 | — | 1.42x | `PASS` |
+| dense T=16 B=8 H=64 | inference | 0.2486 | 0.3924 | — | 1.58x | `PASS` |
+| dense T=16 B=8 H=64 | training | 0.6673 | 1.6078 | — | 2.41x | `PASS` |
+| dense T=16 B=8 H=256 | inference | 1.3009 | 1.4452 | — | 1.11x | `BELOW GATE` |
+| dense T=16 B=8 H=256 | training | 2.4518 | 3.3834 | — | 1.38x | `PASS` |
+| dense T=16 B=64 H=64 | inference | 0.8969 | 0.9182 | — | 1.02x | `BELOW GATE` |
+| dense T=16 B=64 H=64 | training | 2.0989 | 3.0730 | — | 1.46x | `PASS` |
+| dense T=16 B=64 H=256 | inference | 5.0757 | 5.6975 | — | 1.12x | `BELOW GATE` |
+| dense T=16 B=64 H=256 | training | 10.4813 | 14.4600 | — | 1.38x | `PASS` |
+| dense T=128 B=1 H=64 | inference | 0.1907 | 1.1732 | — | 6.15x | `PASS` |
+| dense T=128 B=1 H=64 | training | 0.7007 | 5.8353 | — | 8.33x | `PASS` |
+| dense T=128 B=1 H=256 | inference | 0.9611 | 1.8450 | — | 1.92x | `PASS` |
+| dense T=128 B=1 H=256 | training | 2.0061 | 8.8273 | — | 4.40x | `PASS` |
+| dense T=128 B=8 H=64 | inference | 1.0404 | 2.0944 | — | 2.01x | `PASS` |
+| dense T=128 B=8 H=64 | training | 2.1337 | 10.8296 | — | 5.08x | `PASS` |
+| dense T=128 B=8 H=256 | inference | 5.2492 | 6.4089 | — | 1.22x | `BELOW GATE` |
+| dense T=128 B=8 H=256 | training | 11.9379 | 38.0145 | — | 3.18x | `PASS` |
+| dense T=128 B=64 H=64 | inference | 4.5074 | 6.5975 | — | 1.46x | `PASS` |
+| dense T=128 B=64 H=64 | training | 10.6375 | 49.7369 | — | 4.68x | `PASS` |
+| dense T=128 B=64 H=256 | inference | 39.7975 | 50.5162 | — | 1.27x | `BELOW GATE` |
+| dense T=128 B=64 H=256 | training | 91.1801 | 297.9616 | — | 3.27x | `PASS` |
+| dense T=512 B=1 H=64 | inference | 0.5549 | 4.1126 | — | 7.41x | `PASS` |
+| dense T=512 B=1 H=64 | training | 1.4705 | 27.6823 | — | 18.83x | `PASS` |
+| dense T=512 B=1 H=256 | inference | 2.8188 | 6.1271 | — | 2.17x | `PASS` |
+| dense T=512 B=1 H=256 | training | 6.0860 | 52.6831 | — | 8.66x | `PASS` |
+| dense T=512 B=8 H=64 | inference | 2.7630 | 6.4331 | — | 2.33x | `PASS` |
+| dense T=512 B=8 H=64 | training | 7.4218 | 101.4799 | — | 13.67x | `PASS` |
+| dense T=512 B=8 H=256 | inference | 27.5182 | 31.7968 | — | 1.16x | `BELOW GATE` |
+| dense T=512 B=8 H=256 | training | 59.2599 | 488.8536 | — | 8.25x | `PASS` |
+| dense T=512 B=64 H=64 | inference | 22.1792 | 33.2622 | — | 1.50x | `PASS` |
+| dense T=512 B=64 H=64 | training | 55.0329 | 828.8904 | — | 15.06x | `PASS` |
+| dense T=512 B=64 H=256 | inference | 183.0594 | 260.9084 | — | 1.43x | `PASS` |
+| dense T=512 B=64 H=256 | training | 360.6382 | 4681.6132 | — | 12.98x | `PASS` |
+| packed T=16 B=8 H=64 | inference | 0.3133 | 0.5369 | — | 1.71x | `PASS` |
+| packed T=16 B=8 H=64 | training | 1.0348 | 1.8581 | — | 1.80x | `PASS` |
+| packed T=16 B=8 H=256 | inference | 0.9946 | 1.1527 | — | 1.16x | `BELOW GATE` |
+| packed T=16 B=8 H=256 | training | 1.8686 | 2.7642 | — | 1.48x | `PASS` |
+| packed T=16 B=64 H=64 | inference | 0.7563 | 0.9658 | — | 1.28x | `BELOW GATE` |
+| packed T=16 B=64 H=64 | training | 1.6962 | 3.0337 | — | 1.79x | `PASS` |
+| packed T=16 B=64 H=256 | inference | 3.5582 | 4.5357 | — | 1.27x | `BELOW GATE` |
+| packed T=16 B=64 H=256 | training | 7.3194 | 9.5757 | — | 1.31x | `PASS` |
+| packed T=128 B=8 H=64 | inference | 0.7241 | 1.9525 | — | 2.70x | `PASS` |
+| packed T=128 B=8 H=64 | training | 1.7877 | 11.9112 | — | 6.66x | `PASS` |
+| packed T=128 B=8 H=256 | inference | 3.4615 | 4.9187 | — | 1.42x | `PASS` |
+| packed T=128 B=8 H=256 | training | 8.0054 | 23.5214 | — | 2.94x | `PASS` |
+| packed T=128 B=64 H=64 | inference | 3.3330 | 5.1347 | — | 1.54x | `PASS` |
+| packed T=128 B=64 H=64 | training | 6.9570 | 34.7423 | — | 4.99x | `PASS` |
+| packed T=128 B=64 H=256 | inference | 28.6868 | 37.6495 | — | 1.31x | `PASS` |
+| packed T=128 B=64 H=256 | training | 59.4673 | 213.9125 | — | 3.60x | `PASS` |
+| packed T=512 B=8 H=64 | inference | 2.0619 | 6.7359 | — | 3.27x | `PASS` |
+| packed T=512 B=8 H=64 | training | 5.3593 | 67.6729 | — | 12.63x | `PASS` |
+| packed T=512 B=8 H=256 | inference | 14.6138 | 22.0439 | — | 1.51x | `PASS` |
+| packed T=512 B=8 H=256 | training | 29.3349 | 301.6942 | — | 10.28x | `PASS` |
+| packed T=512 B=64 H=64 | inference | 11.8362 | 21.9731 | — | 1.86x | `PASS` |
+| packed T=512 B=64 H=64 | training | 27.6961 | 538.6557 | — | 19.45x | `PASS` |
+| packed T=512 B=64 H=256 | inference | 94.4647 | 198.5901 | — | 2.10x | `PASS` |
+| packed T=512 B=64 H=256 | training | 197.8387 | 2023.8751 | — | 10.23x | `PASS` |
+
+#### RGLRU
+
+| Shape | Mode | `alrust` (ms) | PyTorch loop (ms) | `torch.compile` (ms) | Speedup | Status |
+| :--- | :--- | :--- | :--- | :--- | :--- | :--- |
+| dense T=16 B=1 H=64 | inference | 0.0471 | 0.1842 | — | 3.91x | `PASS` |
+| dense T=16 B=1 H=64 | training | 0.2772 | 1.0786 | — | 3.89x | `PASS` |
+| dense T=16 B=1 H=256 | inference | 0.1267 | 0.2760 | — | 2.18x | `PASS` |
+| dense T=16 B=1 H=256 | training | 0.5576 | 1.2336 | — | 2.21x | `PASS` |
+| dense T=16 B=8 H=64 | inference | 0.1085 | 0.2636 | — | 2.43x | `PASS` |
+| dense T=16 B=8 H=64 | training | 0.4266 | 1.2915 | — | 3.03x | `PASS` |
+| dense T=16 B=8 H=256 | inference | 0.4287 | 0.7967 | — | 1.86x | `PASS` |
+| dense T=16 B=8 H=256 | training | 1.5511 | 2.6595 | — | 1.71x | `PASS` |
+| dense T=16 B=64 H=64 | inference | 0.6106 | 0.7330 | — | 1.20x | `BELOW GATE` |
+| dense T=16 B=64 H=64 | training | 1.9450 | 3.1105 | — | 1.60x | `PASS` |
+| dense T=16 B=64 H=256 | inference | 2.7338 | 2.8794 | — | 1.05x | `BELOW GATE` |
+| dense T=16 B=64 H=256 | training | 6.5684 | 9.1928 | — | 1.40x | `PASS` |
+| dense T=128 B=1 H=64 | inference | 0.1212 | 0.9228 | — | 7.61x | `PASS` |
+| dense T=128 B=1 H=64 | training | 0.4784 | 5.6849 | — | 11.88x | `PASS` |
+| dense T=128 B=1 H=256 | inference | 0.4328 | 1.5404 | — | 3.56x | `PASS` |
+| dense T=128 B=1 H=256 | training | 1.3266 | 8.4017 | — | 6.33x | `PASS` |
+| dense T=128 B=8 H=64 | inference | 0.5962 | 1.3939 | — | 2.34x | `PASS` |
+| dense T=128 B=8 H=64 | training | 1.7714 | 9.8768 | — | 5.58x | `PASS` |
+| dense T=128 B=8 H=256 | inference | 2.6963 | 3.6840 | — | 1.37x | `PASS` |
+| dense T=128 B=8 H=256 | training | 6.0914 | 23.6275 | — | 3.88x | `PASS` |
+| dense T=128 B=64 H=64 | inference | 3.5449 | 5.0936 | — | 1.44x | `PASS` |
+| dense T=128 B=64 H=64 | training | 8.9564 | 53.5049 | — | 5.97x | `PASS` |
+| dense T=128 B=64 H=256 | inference | 21.2860 | 26.3762 | — | 1.24x | `BELOW GATE` |
+| dense T=128 B=64 H=256 | training | 46.3703 | 254.4972 | — | 5.49x | `PASS` |
+| dense T=512 B=1 H=64 | inference | 0.2898 | 3.4194 | — | 11.80x | `PASS` |
+| dense T=512 B=1 H=64 | training | 1.0021 | 26.9557 | — | 26.90x | `PASS` |
+| dense T=512 B=1 H=256 | inference | 1.6324 | 4.4584 | — | 2.73x | `PASS` |
+| dense T=512 B=1 H=256 | training | 3.7733 | 43.9611 | — | 11.65x | `PASS` |
+| dense T=512 B=8 H=64 | inference | 2.0353 | 5.4419 | — | 2.67x | `PASS` |
+| dense T=512 B=8 H=64 | training | 5.9501 | 70.4808 | — | 11.85x | `PASS` |
+| dense T=512 B=8 H=256 | inference | 9.8978 | 16.1797 | — | 1.63x | `PASS` |
+| dense T=512 B=8 H=256 | training | 25.0655 | 455.4657 | — | 18.17x | `PASS` |
+| dense T=512 B=64 H=64 | inference | 13.3390 | 22.8169 | — | 1.71x | `PASS` |
+| dense T=512 B=64 H=64 | training | 33.8695 | 813.8695 | — | 24.03x | `PASS` |
+| dense T=512 B=64 H=256 | inference | 75.6456 | 192.6328 | — | 2.55x | `PASS` |
+| dense T=512 B=64 H=256 | training | 167.7870 | 4040.8650 | — | 24.08x | `PASS` |
+| packed T=16 B=8 H=64 | inference | 0.1336 | 0.3211 | — | 2.40x | `PASS` |
+| packed T=16 B=8 H=64 | training | 0.4407 | 1.3979 | — | 3.17x | `PASS` |
+| packed T=16 B=8 H=256 | inference | 0.3574 | 0.6131 | — | 1.72x | `PASS` |
+| packed T=16 B=8 H=256 | training | 1.0679 | 2.1696 | — | 2.03x | `PASS` |
+| packed T=16 B=64 H=64 | inference | 0.3815 | 0.5762 | — | 1.51x | `PASS` |
+| packed T=16 B=64 H=64 | training | 1.3466 | 2.8074 | — | 2.08x | `PASS` |
+| packed T=16 B=64 H=256 | inference | 1.6936 | 1.9326 | — | 1.14x | `BELOW GATE` |
+| packed T=16 B=64 H=256 | training | 4.2737 | 6.6644 | — | 1.56x | `PASS` |
+| packed T=128 B=8 H=64 | inference | 0.4255 | 1.7086 | — | 4.02x | `PASS` |
+| packed T=128 B=8 H=64 | training | 1.3929 | 10.3343 | — | 7.42x | `PASS` |
+| packed T=128 B=8 H=256 | inference | 1.8413 | 3.0291 | — | 1.65x | `PASS` |
+| packed T=128 B=8 H=256 | training | 4.4356 | 19.0031 | — | 4.28x | `PASS` |
+| packed T=128 B=64 H=64 | inference | 2.2032 | 3.6951 | — | 1.68x | `PASS` |
+| packed T=128 B=64 H=64 | training | 5.9594 | 32.8932 | — | 5.52x | `PASS` |
+| packed T=128 B=64 H=256 | inference | 12.2688 | 18.5674 | — | 1.51x | `PASS` |
+| packed T=128 B=64 H=256 | training | 31.7778 | 189.3839 | — | 5.96x | `PASS` |
+| packed T=512 B=8 H=64 | inference | 1.5120 | 5.9193 | — | 3.91x | `PASS` |
+| packed T=512 B=8 H=64 | training | 4.2317 | 67.8120 | — | 16.02x | `PASS` |
+| packed T=512 B=8 H=256 | inference | 6.6252 | 12.6716 | — | 1.91x | `PASS` |
+| packed T=512 B=8 H=256 | training | 16.1181 | 265.7236 | — | 16.49x | `PASS` |
+| packed T=512 B=64 H=64 | inference | 8.2562 | 17.4485 | — | 2.11x | `PASS` |
+| packed T=512 B=64 H=64 | training | 18.2713 | 541.7272 | — | 29.65x | `PASS` |
+| packed T=512 B=64 H=256 | inference | 45.5564 | 71.1315 | — | 1.56x | `PASS` |
+| packed T=512 B=64 H=256 | training | 98.4369 | 1902.3784 | — | 19.33x | `PASS` |
+
+#### LRU
+
+| Shape | Mode | `alrust` (ms) | PyTorch loop (ms) | `torch.compile` (ms) | Speedup | Status |
+| :--- | :--- | :--- | :--- | :--- | :--- | :--- |
+| dense T=16 B=1 H=64 | inference | 0.1254 | 0.4435 | — | 3.54x | `PASS` |
+| dense T=16 B=1 H=64 | training | 0.7531 | 2.5714 | — | 3.41x | `PASS` |
+| dense T=16 B=1 H=256 | inference | 0.4907 | 0.8393 | — | 1.71x | `PASS` |
+| dense T=16 B=1 H=256 | training | 1.6871 | 3.2015 | — | 1.90x | `PASS` |
+| dense T=16 B=8 H=64 | inference | 0.2289 | 0.6187 | — | 2.70x | `PASS` |
+| dense T=16 B=8 H=64 | training | 1.0066 | 2.8462 | — | 2.83x | `PASS` |
+| dense T=16 B=8 H=256 | inference | 0.8604 | 1.3987 | — | 1.63x | `PASS` |
+| dense T=16 B=8 H=256 | training | 2.6668 | 5.0437 | — | 1.89x | `PASS` |
+| dense T=16 B=64 H=64 | inference | 0.9251 | 1.5895 | — | 1.72x | `PASS` |
+| dense T=16 B=64 H=64 | training | 2.4787 | 5.1884 | — | 2.09x | `PASS` |
+| dense T=16 B=64 H=256 | inference | 3.9850 | 4.9099 | — | 1.23x | `BELOW GATE` |
+| dense T=16 B=64 H=256 | training | 11.4142 | 18.1030 | — | 1.59x | `PASS` |
+| dense T=128 B=1 H=64 | inference | 0.2085 | 2.7512 | — | 13.19x | `PASS` |
+| dense T=128 B=1 H=64 | training | 1.0041 | 14.5391 | — | 14.48x | `PASS` |
+| dense T=128 B=1 H=256 | inference | 0.9210 | 3.7869 | — | 4.11x | `PASS` |
+| dense T=128 B=1 H=256 | training | 2.8689 | 19.0162 | — | 6.63x | `PASS` |
+| dense T=128 B=8 H=64 | inference | 0.8209 | 3.9784 | — | 4.85x | `PASS` |
+| dense T=128 B=8 H=64 | training | 2.4995 | 20.5206 | — | 8.21x | `PASS` |
+| dense T=128 B=8 H=256 | inference | 3.9450 | 8.5869 | — | 2.18x | `PASS` |
+| dense T=128 B=8 H=256 | training | 10.5277 | 50.2277 | — | 4.77x | `PASS` |
+| dense T=128 B=64 H=64 | inference | 3.5915 | 10.3521 | — | 2.88x | `PASS` |
+| dense T=128 B=64 H=64 | training | 11.6090 | 87.7889 | — | 7.56x | `PASS` |
+| dense T=128 B=64 H=256 | inference | 28.6901 | 38.3470 | — | 1.34x | `PASS` |
+| dense T=128 B=64 H=256 | training | 75.2078 | 292.8849 | — | 3.89x | `PASS` |
+| dense T=512 B=1 H=64 | inference | 0.4433 | 11.1341 | — | 25.12x | `PASS` |
+| dense T=512 B=1 H=64 | training | 1.8886 | 78.1566 | — | 41.38x | `PASS` |
+| dense T=512 B=1 H=256 | inference | 3.1213 | 17.0130 | — | 5.45x | `PASS` |
+| dense T=512 B=1 H=256 | training | 8.0744 | 107.2037 | — | 13.28x | `PASS` |
+| dense T=512 B=8 H=64 | inference | 2.1226 | 16.0405 | — | 7.56x | `PASS` |
+| dense T=512 B=8 H=64 | training | 5.7608 | 149.9918 | — | 26.04x | `PASS` |
+| dense T=512 B=8 H=256 | inference | 14.6942 | 33.5790 | — | 2.29x | `PASS` |
+| dense T=512 B=8 H=256 | training | 38.8590 | 489.0526 | — | 12.59x | `PASS` |
+| dense T=512 B=64 H=64 | inference | 15.7592 | 43.2082 | — | 2.74x | `PASS` |
+| dense T=512 B=64 H=64 | training | 44.0037 | 853.4338 | — | 19.39x | `PASS` |
+| dense T=512 B=64 H=256 | inference | 117.3867 | 174.2031 | — | 1.48x | `PASS` |
+| dense T=512 B=64 H=256 | training | 320.5843 | 13086.2942 | — | 40.82x | `PASS` |
+| packed T=16 B=8 H=64 | inference | 0.3583 | 0.8862 | — | 2.47x | `PASS` |
+| packed T=16 B=8 H=64 | training | 1.7247 | 4.5226 | — | 2.62x | `PASS` |
+| packed T=16 B=8 H=256 | inference | 0.9638 | 1.5316 | — | 1.59x | `PASS` |
+| packed T=16 B=8 H=256 | training | 2.4575 | 4.7557 | — | 1.94x | `PASS` |
+| packed T=16 B=64 H=64 | inference | 0.7649 | 1.4951 | — | 1.95x | `PASS` |
+| packed T=16 B=64 H=64 | training | 2.1837 | 5.6776 | — | 2.60x | `PASS` |
+| packed T=16 B=64 H=256 | inference | 2.8345 | 4.0272 | — | 1.42x | `PASS` |
+| packed T=16 B=64 H=256 | training | 8.1356 | 14.5130 | — | 1.78x | `PASS` |
+| packed T=128 B=8 H=64 | inference | 0.6928 | 4.4719 | — | 6.46x | `PASS` |
+| packed T=128 B=8 H=64 | training | 2.2323 | 24.3883 | — | 10.93x | `PASS` |
+| packed T=128 B=8 H=256 | inference | 3.2193 | 7.9161 | — | 2.46x | `PASS` |
+| packed T=128 B=8 H=256 | training | 10.9601 | 51.2181 | — | 4.67x | `PASS` |
+| packed T=128 B=64 H=64 | inference | 2.9324 | 11.0458 | — | 3.77x | `PASS` |
+| packed T=128 B=64 H=64 | training | 8.2484 | 70.9195 | — | 8.60x | `PASS` |
+| packed T=128 B=64 H=256 | inference | 23.9489 | 35.1962 | — | 1.47x | `PASS` |
+| packed T=128 B=64 H=256 | training | 61.3225 | 238.5100 | — | 3.89x | `PASS` |
+| packed T=512 B=8 H=64 | inference | 1.9600 | 15.9953 | — | 8.16x | `PASS` |
+| packed T=512 B=8 H=64 | training | 5.7256 | 163.9014 | — | 28.63x | `PASS` |
+| packed T=512 B=8 H=256 | inference | 12.4109 | 32.3444 | — | 2.61x | `PASS` |
+| packed T=512 B=8 H=256 | training | 33.1625 | 436.0774 | — | 13.15x | `PASS` |
+| packed T=512 B=64 H=64 | inference | 13.2222 | 38.6900 | — | 2.93x | `PASS` |
+| packed T=512 B=64 H=64 | training | 32.9712 | 645.6987 | — | 19.58x | `PASS` |
+| packed T=512 B=64 H=256 | inference | 70.0166 | 128.4715 | — | 1.83x | `PASS` |
+| packed T=512 B=64 H=256 | training | 173.1028 | 2452.3334 | — | 14.17x | `PASS` |
+
+#### IndRNN
+
+| Shape | Mode | `alrust` (ms) | PyTorch loop (ms) | `torch.compile` (ms) | Speedup | Status |
+| :--- | :--- | :--- | :--- | :--- | :--- | :--- |
+| dense T=16 B=1 H=64 | inference | 0.1189 | 0.4389 | — | 3.69x | `PASS` |
+| dense T=16 B=1 H=64 | training | 0.2564 | 1.0383 | — | 4.05x | `PASS` |
+| dense T=16 B=1 H=256 | inference | 0.0781 | 0.1754 | — | 2.24x | `PASS` |
+| dense T=16 B=1 H=256 | training | 0.5373 | 1.2995 | — | 2.42x | `PASS` |
+| dense T=16 B=8 H=64 | inference | 0.0621 | 0.1701 | — | 2.74x | `PASS` |
+| dense T=16 B=8 H=64 | training | 0.4603 | 1.4950 | — | 3.25x | `PASS` |
+| dense T=16 B=8 H=256 | inference | 0.2453 | 0.4109 | — | 1.68x | `PASS` |
+| dense T=16 B=8 H=256 | training | 0.8605 | 1.6270 | — | 1.89x | `PASS` |
+| dense T=16 B=64 H=64 | inference | 0.2300 | 0.3774 | — | 1.64x | `PASS` |
+| dense T=16 B=64 H=64 | training | 0.8509 | 1.7316 | — | 2.03x | `PASS` |
+| dense T=16 B=64 H=256 | inference | 1.1455 | 1.2873 | — | 1.12x | `BELOW GATE` |
+| dense T=16 B=64 H=256 | training | 2.9992 | 4.5140 | — | 1.51x | `PASS` |
+| dense T=128 B=1 H=64 | inference | 0.0669 | 0.8860 | — | 13.25x | `PASS` |
+| dense T=128 B=1 H=64 | training | 0.3977 | 4.9998 | — | 12.57x | `PASS` |
+| dense T=128 B=1 H=256 | inference | 0.1893 | 1.0673 | — | 5.64x | `PASS` |
+| dense T=128 B=1 H=256 | training | 0.9296 | 7.0073 | — | 7.54x | `PASS` |
+| dense T=128 B=8 H=64 | inference | 0.1781 | 1.0218 | — | 5.74x | `PASS` |
+| dense T=128 B=8 H=64 | training | 0.9732 | 10.0025 | — | 10.28x | `PASS` |
+| dense T=128 B=8 H=256 | inference | 1.1006 | 2.1008 | — | 1.91x | `PASS` |
+| dense T=128 B=8 H=256 | training | 3.4369 | 25.7372 | — | 7.49x | `PASS` |
+| dense T=128 B=64 H=64 | inference | 1.3003 | 2.7988 | — | 2.15x | `PASS` |
+| dense T=128 B=64 H=64 | training | 3.7697 | 30.0309 | — | 7.97x | `PASS` |
+| dense T=128 B=64 H=256 | inference | 8.7896 | 12.2533 | — | 1.39x | `PASS` |
+| dense T=128 B=64 H=256 | training | 22.9860 | 152.2898 | — | 6.63x | `PASS` |
+| dense T=512 B=1 H=64 | inference | 0.1341 | 3.3987 | — | 25.34x | `PASS` |
+| dense T=512 B=1 H=64 | training | 0.7176 | 26.1679 | — | 36.46x | `PASS` |
+| dense T=512 B=1 H=256 | inference | 0.6735 | 4.0580 | — | 6.02x | `PASS` |
+| dense T=512 B=1 H=256 | training | 2.0219 | 40.0302 | — | 19.80x | `PASS` |
+| dense T=512 B=8 H=64 | inference | 0.7418 | 4.6221 | — | 6.23x | `PASS` |
+| dense T=512 B=8 H=64 | training | 2.1940 | 46.7737 | — | 21.32x | `PASS` |
+| dense T=512 B=8 H=256 | inference | 3.4450 | 8.8406 | — | 2.57x | `PASS` |
+| dense T=512 B=8 H=256 | training | 9.5832 | 232.9602 | — | 24.31x | `PASS` |
+| dense T=512 B=64 H=64 | inference | 4.6692 | 11.4079 | — | 2.44x | `PASS` |
+| dense T=512 B=64 H=64 | training | 11.3857 | 418.2198 | — | 36.73x | `PASS` |
+| dense T=512 B=64 H=256 | inference | 34.0792 | 47.9008 | — | 1.41x | `PASS` |
+| dense T=512 B=64 H=256 | training | 86.0426 | 1800.0285 | — | 20.92x | `PASS` |
+| packed T=16 B=8 H=64 | inference | 0.1412 | 0.2532 | — | 1.79x | `PASS` |
+| packed T=16 B=8 H=64 | training | 0.4161 | 1.4290 | — | 3.43x | `PASS` |
+| packed T=16 B=8 H=256 | inference | 0.3061 | 0.4691 | — | 1.53x | `PASS` |
+| packed T=16 B=8 H=256 | training | 0.9343 | 2.1829 | — | 2.34x | `PASS` |
+| packed T=16 B=64 H=64 | inference | 0.2439 | 0.5127 | — | 2.10x | `PASS` |
+| packed T=16 B=64 H=64 | training | 1.0005 | 2.0817 | — | 2.08x | `PASS` |
+| packed T=16 B=64 H=256 | inference | 0.9196 | 1.1170 | — | 1.21x | `BELOW GATE` |
+| packed T=16 B=64 H=256 | training | 2.4652 | 4.5890 | — | 1.86x | `PASS` |
+| packed T=128 B=8 H=64 | inference | 0.1810 | 1.5680 | — | 8.66x | `PASS` |
+| packed T=128 B=8 H=64 | training | 0.9399 | 7.9329 | — | 8.44x | `PASS` |
+| packed T=128 B=8 H=256 | inference | 0.9551 | 2.0144 | — | 2.11x | `PASS` |
+| packed T=128 B=8 H=256 | training | 2.3540 | 14.5975 | — | 6.20x | `PASS` |
+| packed T=128 B=64 H=64 | inference | 0.8091 | 2.1124 | — | 2.61x | `PASS` |
+| packed T=128 B=64 H=64 | training | 2.4623 | 20.1487 | — | 8.18x | `PASS` |
+| packed T=128 B=64 H=256 | inference | 5.3898 | 7.0983 | — | 1.32x | `PASS` |
+| packed T=128 B=64 H=256 | training | 14.6414 | 100.0645 | — | 6.83x | `PASS` |
+| packed T=512 B=8 H=64 | inference | 0.6781 | 5.5623 | — | 8.20x | `PASS` |
+| packed T=512 B=8 H=64 | training | 1.9646 | 50.6017 | — | 25.76x | `PASS` |
+| packed T=512 B=8 H=256 | inference | 3.2279 | 9.6159 | — | 2.98x | `PASS` |
+| packed T=512 B=8 H=256 | training | 8.3872 | 184.4746 | — | 21.99x | `PASS` |
+| packed T=512 B=64 H=64 | inference | 2.4999 | 9.5771 | — | 3.83x | `PASS` |
+| packed T=512 B=64 H=64 | training | 7.4161 | 304.4575 | — | 41.05x | `PASS` |
+| packed T=512 B=64 H=256 | inference | 23.5516 | 35.7210 | — | 1.52x | `PASS` |
+| packed T=512 B=64 H=256 | training | 54.0460 | 1027.2694 | — | 19.01x | `PASS` |
+
+#### SRU
+
+| Shape | Mode | `alrust` (ms) | PyTorch loop (ms) | `torch.compile` (ms) | Speedup | Status |
+| :--- | :--- | :--- | :--- | :--- | :--- | :--- |
+| dense T=16 B=1 H=64 | inference | 0.0711 | 0.4040 | — | 5.68x | `PASS` |
+| dense T=16 B=1 H=64 | training | 0.3930 | 2.1320 | — | 5.42x | `PASS` |
+| dense T=16 B=1 H=256 | inference | 0.1789 | 0.4519 | — | 2.53x | `PASS` |
+| dense T=16 B=1 H=256 | training | 0.6673 | 2.6671 | — | 4.00x | `PASS` |
+| dense T=16 B=8 H=64 | inference | 0.1207 | 0.5415 | — | 4.49x | `PASS` |
+| dense T=16 B=8 H=64 | training | 0.6679 | 2.5798 | — | 3.86x | `PASS` |
+| dense T=16 B=8 H=256 | inference | 0.6317 | 0.9931 | — | 1.57x | `PASS` |
+| dense T=16 B=8 H=256 | training | 1.7454 | 4.1718 | — | 2.39x | `PASS` |
+| dense T=16 B=64 H=64 | inference | 0.5238 | 0.8370 | — | 1.60x | `PASS` |
+| dense T=16 B=64 H=64 | training | 1.6576 | 4.5166 | — | 2.72x | `PASS` |
+| dense T=16 B=64 H=256 | inference | 2.8125 | 3.4244 | — | 1.22x | `BELOW GATE` |
+| dense T=16 B=64 H=256 | training | 6.5170 | 13.3120 | — | 2.04x | `PASS` |
+| dense T=128 B=1 H=64 | inference | 0.1057 | 1.9671 | — | 18.62x | `PASS` |
+| dense T=128 B=1 H=64 | training | 0.6198 | 16.4094 | — | 26.48x | `PASS` |
+| dense T=128 B=1 H=256 | inference | 0.5239 | 2.9824 | — | 5.69x | `PASS` |
+| dense T=128 B=1 H=256 | training | 1.5394 | 20.5967 | — | 13.38x | `PASS` |
+| dense T=128 B=8 H=64 | inference | 0.6184 | 3.0895 | — | 5.00x | `PASS` |
+| dense T=128 B=8 H=64 | training | 2.2703 | 32.5578 | — | 14.34x | `PASS` |
+| dense T=128 B=8 H=256 | inference | 2.9505 | 5.9654 | — | 2.02x | `PASS` |
+| dense T=128 B=8 H=256 | training | 7.4234 | 51.3023 | — | 6.91x | `PASS` |
+| dense T=128 B=64 H=64 | inference | 2.7591 | 6.4845 | — | 2.35x | `PASS` |
+| dense T=128 B=64 H=64 | training | 8.3661 | 92.6651 | — | 11.08x | `PASS` |
+| dense T=128 B=64 H=256 | inference | 24.4266 | 33.1778 | — | 1.36x | `PASS` |
+| dense T=128 B=64 H=256 | training | 57.0749 | 383.1671 | — | 6.71x | `PASS` |
+| dense T=512 B=1 H=64 | inference | 0.2570 | 9.0031 | — | 35.03x | `PASS` |
+| dense T=512 B=1 H=64 | training | 1.1106 | 79.7219 | — | 71.78x | `PASS` |
+| dense T=512 B=1 H=256 | inference | 1.5853 | 10.8535 | — | 6.85x | `PASS` |
+| dense T=512 B=1 H=256 | training | 4.0556 | 116.5717 | — | 28.74x | `PASS` |
+| dense T=512 B=8 H=64 | inference | 1.7530 | 11.5904 | — | 6.61x | `PASS` |
+| dense T=512 B=8 H=64 | training | 5.2444 | 166.6000 | — | 31.77x | `PASS` |
+| dense T=512 B=8 H=256 | inference | 12.9361 | 24.2798 | — | 1.88x | `PASS` |
+| dense T=512 B=8 H=256 | training | 31.5423 | 820.3428 | — | 26.01x | `PASS` |
+| dense T=512 B=64 H=64 | inference | 15.9318 | 38.0418 | — | 2.39x | `PASS` |
+| dense T=512 B=64 H=64 | training | 38.8290 | 1269.8893 | — | 32.70x | `PASS` |
+| dense T=512 B=64 H=256 | inference | 79.4095 | 109.8168 | — | 1.38x | `PASS` |
+| dense T=512 B=64 H=256 | training | 192.0425 | 6133.3303 | — | 31.94x | `PASS` |
+| packed T=16 B=8 H=64 | inference | 0.1745 | 0.7080 | — | 4.06x | `PASS` |
+| packed T=16 B=8 H=64 | training | 0.6682 | 2.9110 | — | 4.36x | `PASS` |
+| packed T=16 B=8 H=256 | inference | 0.5147 | 0.8790 | — | 1.71x | `PASS` |
+| packed T=16 B=8 H=256 | training | 1.6779 | 4.5799 | — | 2.73x | `PASS` |
+| packed T=16 B=64 H=64 | inference | 0.4636 | 0.9480 | — | 2.04x | `PASS` |
+| packed T=16 B=64 H=64 | training | 1.5730 | 5.1752 | — | 3.29x | `PASS` |
+| packed T=16 B=64 H=256 | inference | 2.1428 | 2.7951 | — | 1.30x | `PASS` |
+| packed T=16 B=64 H=256 | training | 5.5796 | 13.6020 | — | 2.44x | `PASS` |
+| packed T=128 B=8 H=64 | inference | 0.3721 | 5.2672 | — | 14.16x | `PASS` |
+| packed T=128 B=8 H=64 | training | 1.5464 | 28.4708 | — | 18.41x | `PASS` |
+| packed T=128 B=8 H=256 | inference | 2.3168 | 5.6878 | — | 2.46x | `PASS` |
+| packed T=128 B=8 H=256 | training | 5.4589 | 41.2908 | — | 7.56x | `PASS` |
+| packed T=128 B=64 H=64 | inference | 2.0323 | 6.5639 | — | 3.23x | `PASS` |
+| packed T=128 B=64 H=64 | training | 7.6333 | 62.3854 | — | 8.17x | `PASS` |
+| packed T=128 B=64 H=256 | inference | 20.3059 | 29.4690 | — | 1.45x | `PASS` |
+| packed T=128 B=64 H=256 | training | 62.8705 | 325.5619 | — | 5.18x | `PASS` |
+| packed T=512 B=8 H=64 | inference | 1.6134 | 13.1830 | — | 8.17x | `PASS` |
+| packed T=512 B=8 H=64 | training | 4.1482 | 179.0090 | — | 43.15x | `PASS` |
+| packed T=512 B=8 H=256 | inference | 8.8137 | 30.0035 | — | 3.40x | `PASS` |
+| packed T=512 B=8 H=256 | training | 25.4508 | 628.4863 | — | 24.69x | `PASS` |
+| packed T=512 B=64 H=64 | inference | 8.0122 | 25.1492 | — | 3.14x | `PASS` |
+| packed T=512 B=64 H=64 | training | 26.8802 | 940.6779 | — | 35.00x | `PASS` |
+| packed T=512 B=64 H=256 | inference | 57.5720 | 88.0048 | — | 1.53x | `PASS` |
+| packed T=512 B=64 H=256 | training | 124.2782 | 4197.5857 | — | 33.78x | `PASS` |
+<!-- b1-scan-trial:end -->
+
+---
+
 ## Phase 2 — one-layer LSTM gate
 
 Rule, fixed before the first measurement: the targets are variable-length input and small batches, hidden

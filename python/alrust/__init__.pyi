@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: MIT OR Apache-2.0
-from . import graph, nn, router
+from . import cells, graph, nn, router, scan
 from ._device import DevicePolicy, get_device_policy, set_device_policy
 from ._threads import set_torch_spin_ms, torch_spin, torch_spin_ms
 from .graph import Subgraph, sample_neighbors, sample_subgraph
@@ -17,6 +17,7 @@ from .nn import (
     set_activation_policy,
     silu,
 )
+from .optimize import optimize
 
 __version__: str
 
@@ -37,13 +38,16 @@ __all__ = [
     "get_activation_policy",
     "get_device_policy",
     "get_num_threads",
+    "cells",
     "graph",
     "mish",
     "nn",
+    "optimize",
     "packed_tanh_rnn",
     "router",
     "sample_neighbors",
     "sample_subgraph",
+    "scan",
     "set_activation_policy",
     "set_device_policy",
     "set_num_threads",

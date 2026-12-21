@@ -29,6 +29,16 @@ pub trait KernelFloat:
     fn abs_val(self) -> Self;
     fn max_val(self, other: Self) -> Self;
     fn erf_val(self) -> Self;
+    /// `exp`, written so that loops over it vectorize. For `f32` a polynomial with an error of about
+    /// one unit in the last place; for `f64` the standard library's `exp`, so that gradient checks
+    /// in double precision stay exact.
+    #[inline(always)]
+    fn exp_fast(self) -> Self {
+        self.exp_val()
+    }
+    /// `exp(self) - 1`, accurate near zero; for `f32` written so that loops over it vectorize.
+    fn exp_m1_fast(self) -> Self;
+    fn sqrt_val(self) -> Self;
 
     #[allow(clippy::too_many_arguments)]
     fn mm_gemm(
@@ -47,6 +57,30 @@ pub trait KernelFloat:
         rsc: isize,
         csc: isize,
     );
+}
+
+/// `exp` for `f32` (Cephes `expf`): range reduction by `ln 2`, a degree-6 polynomial, and `2^n`
+/// built from the bits of the rounding constant. Branch-free and without float-to-int casts, so
+/// loops over it vectorize. Relative error below 1e-7; NaN stays NaN; results are clamped to the
+/// normal range, so `exp(-inf)` is about `1.6e-38` instead of 0.
+#[inline(always)]
+fn exp_f32(x: f32) -> f32 {
+    // `clamp` keeps NaN.
+    let x = x.clamp(-87.0, 88.0);
+    // Adding 1.5 * 2^23 rounds to an integer `n` and leaves `n` in the low bits of `t`.
+    const MAGIC: f32 = 12_582_912.0;
+    let t = x * std::f32::consts::LOG2_E + MAGIC;
+    let n = t - MAGIC;
+    let r = x - n * 0.693_359_4 - n * -2.121_944_4e-4;
+    let p = ((((1.987_569_1e-4 * r + 1.398_199_9e-3) * r + 8.333_452e-3) * r + 4.166_579_6e-2) * r
+        + 1.666_666_5e-1)
+        * r
+        + 0.5;
+    let y = p * r * r + r + 1.0;
+    // The bits of `t` are 0x4B40_0000 + n for |n| < 2^22; n in [-126, 127] after the clamp gives a
+    // biased exponent in [1, 254].
+    let exponent = t.to_bits().wrapping_sub(0x4B40_0000 - 127) << 23;
+    y * f32::from_bits(exponent)
 }
 
 impl KernelFloat for f32 {
@@ -89,6 +123,27 @@ impl KernelFloat for f32 {
     #[inline(always)]
     fn erf_val(self) -> Self {
         libm::erff(self)
+    }
+    #[inline(always)]
+    fn exp_fast(self) -> Self {
+        exp_f32(self)
+    }
+    #[inline(always)]
+    fn exp_m1_fast(self) -> Self {
+        // Taylor series to the 7th power: relative error below 2e-7 for |x| < 0.5. Both branches
+        // are computed and one is selected.
+        let x = self;
+        let series = x + x
+            * x
+            * (0.5
+                + x * (1.0 / 6.0
+                    + x * (1.0 / 24.0 + x * (1.0 / 120.0 + x * (1.0 / 720.0 + x / 5040.0)))));
+        let direct = exp_f32(x) - 1.0;
+        if x.abs() < 0.5 { series } else { direct }
+    }
+    #[inline(always)]
+    fn sqrt_val(self) -> Self {
+        self.sqrt()
     }
 
     #[inline]
@@ -171,6 +226,14 @@ impl KernelFloat for f64 {
     #[inline(always)]
     fn erf_val(self) -> Self {
         libm::erf(self)
+    }
+    #[inline(always)]
+    fn sqrt_val(self) -> Self {
+        self.sqrt()
+    }
+    #[inline(always)]
+    fn exp_m1_fast(self) -> Self {
+        self.exp_m1()
     }
 
     #[inline]

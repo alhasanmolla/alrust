@@ -119,16 +119,8 @@ class _PackedTanhRNNFn(torch.autograd.Function):
         None,
     ]:
         x_packed, y_packed, bs_cpu, h_0, w_ih, w_hh = ctx.saved_tensors  # type: ignore[attr-defined]
-        gy = (
-            grad_y_packed
-            if grad_y_packed is not None
-            else torch.zeros_like(y_packed)
-        )
-        ghn = (
-            grad_h_n
-            if grad_h_n is not None
-            else torch.zeros_like(h_0)
-        )
+        gy = grad_y_packed if grad_y_packed is not None else torch.zeros_like(y_packed)
+        ghn = grad_h_n if grad_h_n is not None else torch.zeros_like(h_0)
 
         needs = ctx.needs_input_grad
         tensors = [_raw.plain(t) for t in (gy, ghn, x_packed, y_packed, h_0, w_ih, w_hh)]
@@ -587,3 +579,12 @@ LSTM = AlRustLSTM
 Mish = AlRustMish
 RNN = AlRustRNN
 SiLU = AlRustSiLU
+
+# Layers PyTorch does not have (alrust/cells.py).
+from .cells import LRU as LRU  # noqa: E402
+from .cells import QRNN as QRNN  # noqa: E402
+from .cells import RGLRU as RGLRU  # noqa: E402
+from .cells import SRU as SRU  # noqa: E402
+from .cells import IndRNN as IndRNN  # noqa: E402
+from .cells import MinGRU as MinGRU  # noqa: E402
+from .cells import MinLSTM as MinLSTM  # noqa: E402
