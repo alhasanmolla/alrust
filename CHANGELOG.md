@@ -2,7 +2,7 @@
 
 All notable changes to `alrust` are documented in this file.
 
-## [0.1.0] - Unreleased
+## [0.1.0] - 2026-12-21
 
 First release. Notes under "Fixed" and "Performance" describe changes since the first internal builds.
 
