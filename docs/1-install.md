@@ -41,12 +41,26 @@ Your terminal line now starts with `(myenv)`.
 
 ## Step 3: install
 
+For the latest published release, install from [PyPI](https://pypi.org/project/alrust/):
+
 ```text
-pip install git+https://github.com/alhasanmolla/alrust
+python -m pip install --upgrade alrust
 ```
 
-alrust is not on PyPI yet, so this builds it on your computer. You need [Git](https://git-scm.com/downloads) and
-[Rust](https://rustup.rs) for that, and on Windows the C++ build tools that the Rust installer offers. It takes a few minutes.
+To try a release candidate or the latest package uploaded for testing, install from
+[TestPyPI](https://test.pypi.org/project/alrust/):
+
+```text
+python -m pip install --index-url https://test.pypi.org/simple/ --extra-index-url https://pypi.org/simple/ alrust
+```
+
+If no compatible wheel is available for your platform, install directly from the repository. This builds alrust on
+your computer, so you need [Git](https://git-scm.com/downloads) and [Rust](https://rustup.rs), and on Windows the C++
+build tools that the Rust installer offers. It takes a few minutes:
+
+```text
+python -m pip install git+https://github.com/alhasanmolla/alrust
+```
 
 This also installs PyTorch if you do not have it yet. If you want PyTorch for an NVIDIA graphics card, install it first with
 the command from [pytorch.org](https://pytorch.org/get-started/locally/), then install alrust.
