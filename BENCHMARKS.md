@@ -1920,7 +1920,63 @@ empty).
 `UNVERIFIED`: not run yet. Command: `python python/benchmarks/bench_b2x.py --update-benchmarks`.
 
 <!-- b2x-gate:begin -->
-Not run yet.
+Gate run. **VERIFIED (local)** 2026-12-23 04:55, `python python/benchmarks/bench_b2x.py --update-benchmarks`. Windows-10-10.0.19045-SP0, AMD64 Family 25 Model 33 Stepping 0, AuthenticAMD, Python 3.12.10, PyTorch 2.14.1+cu126, 8 threads, CPU capability AVX2, 88 minutes.
+
+s = min(p50 speedup, p95 speedup) over the faster of PyTorch eager and `torch.compile`, 50 runs each. Tiers as in DECISIONS.md; per-row numbers in the JSON file.
+
+| Item | Checks | HERO | ADOPT | CANDIDATE_LOW_MARGIN | DELEGATE | INCOMPLETE | s |
+| :--- | :--- | :--- | :--- | :--- | :--- | :--- | :--- |
+| ReLU | gradcheck ok, parity 0.0e+00 ok | 0 | 0 | 0 | 12 | 0 | 0.33x to 1.00x |
+| LeakyReLU | gradcheck ok, parity 0.0e+00 ok | 0 | 0 | 0 | 12 | 0 | 0.35x to 1.05x |
+| PReLU | gradcheck ok, parity 0.0e+00 ok | 0 | 0 | 0 | 12 | 0 | 0.03x to 0.56x |
+| ELU | gradcheck ok, parity 3.1e-08 ok | 4 | 1 | 2 | 5 | 0 | 0.47x to 2.52x |
+| SELU | gradcheck ok, parity 8.9e-08 ok | 4 | 2 | 2 | 4 | 0 | 0.50x to 2.42x |
+| CELU | gradcheck ok, parity 3.1e-08 ok | 4 | 1 | 3 | 4 | 0 | 0.50x to 2.54x |
+| Hardswish | gradcheck ok, parity 6.3e-08 ok | 0 | 0 | 0 | 12 | 0 | 0.44x to 1.02x |
+| Hardsigmoid | gradcheck ok, parity 0.0e+00 ok | 0 | 0 | 0 | 12 | 0 | 0.44x to 1.02x |
+| Softplus | gradcheck ok, parity 6.2e-08 ok | 4 | 1 | 2 | 5 | 0 | 0.40x to 2.05x |
+| Softsign | gradcheck ok, parity 5.9e-08 ok | 4 | 2 | 2 | 4 | 0 | 0.85x to 1.75x |
+| Tanh | gradcheck ok, parity 1.2e-07 ok | 3 | 0 | 0 | 9 | 0 | 0.58x to 2.60x |
+| Sigmoid | gradcheck ok, parity 1.5e-07 ok | 2 | 0 | 0 | 10 | 0 | 0.44x to 1.50x |
+| LogSigmoid | gradcheck ok, parity 8.0e-08 ok | 5 | 0 | 0 | 7 | 0 | 0.51x to 2.42x |
+| Softmax | gradcheck ok, parity 9.0e-08 ok | 2 | 0 | 0 | 10 | 0 | 0.23x to 1.47x |
+| LogSoftmax | gradcheck ok, parity 1.5e-07 ok | 0 | 2 | 0 | 10 | 0 | 0.26x to 1.29x |
+| Gumbel-Softmax | gradcheck ok, parity 2.2e-07 ok | 0 | 0 | 0 | 12 | 0 | 0.28x to 1.02x |
+| LayerNorm | gradcheck ok, parity 4.7e-07 ok | 0 | 0 | 0 | 12 | 0 | 0.17x to 1.00x |
+| BatchNorm | gradcheck ok, parity 1.1e-06 ok | 0 | 0 | 0 | 12 | 0 | 0.45x to 1.01x |
+| GroupNorm | gradcheck ok, parity 3.0e-07 ok | 2 | 1 | 0 | 9 | 0 | 0.27x to 2.89x |
+| InstanceNorm | gradcheck ok, parity 5.1e-07 ok | 5 | 1 | 0 | 6 | 0 | 0.61x to 3.40x |
+| WeightNorm | gradcheck ok, parity 1.7e-07 ok | 0 | 0 | 0 | 12 | 0 | 0.13x to 0.68x |
+| SpectralNorm | gradcheck ok, parity 6.5e-08 ok | 1 | 1 | 0 | 10 | 0 | 0.13x to 1.37x |
+| LocalResponseNorm | gradcheck ok, parity 1.2e-07 ok | 2 | 0 | 1 | 9 | 0 | 0.78x to 1.80x |
+| Dropout | keep fraction 0.900, values and gradient ok | 9 | 0 | 0 | 3 | 0 | 0.65x to 21.11x |
+| DropPath | keep fraction 0.900, values and gradient ok | 0 | 0 | 0 | 12 | 0 | 0.33x to 1.00x |
+| Stochastic Depth | keep fraction 1.000, values and gradient ok | 0 | 0 | 0 | 12 | 0 | 0.30x to 0.98x |
+| CrossEntropy | gradcheck ok, parity 8.0e-08 ok | 1 | 0 | 0 | 11 | 0 | 0.17x to 1.70x |
+| NLL | gradcheck ok, parity 8.0e-08 ok | 0 | 0 | 0 | 12 | 0 | 0.06x to 0.77x |
+| KL | gradcheck ok, parity 2.4e-07 ok | 4 | 0 | 1 | 7 | 0 | 0.16x to 2.80x |
+| BCE | gradcheck ok, parity 1.2e-07 ok | 4 | 0 | 2 | 6 | 0 | 0.32x to 2.83x |
+| BCEWithLogits | gradcheck ok, parity 2.0e-07 ok | 5 | 0 | 1 | 6 | 0 | 0.26x to 2.67x |
+| MSE | gradcheck ok, parity 1.2e-07 ok | 1 | 1 | 0 | 10 | 0 | 0.76x to 1.93x |
+| L1 | gradcheck ok, parity 2.1e-07 ok | 3 | 4 | 1 | 4 | 0 | 0.92x to 1.89x |
+| SmoothL1/Huber | gradcheck ok, parity 1.6e-07 ok | 1 | 1 | 2 | 8 | 0 | 0.76x to 1.83x |
+| Focal | gradcheck ok, parity 1.0e-07 ok | 3 | 2 | 1 | 6 | 0 | 0.57x to 1.81x |
+| SigmoidFocal | gradcheck ok, parity 1.5e-07 ok | 1 | 0 | 0 | 11 | 0 | 0.07x to 1.87x |
+| Dice/IoU/Tversky | gradcheck ok, parity 1.2e-07 ok | 0 | 0 | 0 | 12 | 0 | 0.14x to 1.05x |
+| InfoNCE | gradcheck ok, parity 1.6e-07 ok | 0 | 0 | 0 | 12 | 0 | 0.45x to 0.92x |
+| Triplet | gradcheck ok, parity 1.4e-07 ok | 0 | 0 | 2 | 10 | 0 | 0.06x to 1.10x |
+| Margin | gradcheck ok, parity 2.1e-07 ok | 1 | 1 | 0 | 10 | 0 | 0.29x to 1.98x |
+| CosineEmbedding | gradcheck ok, parity 9.4e-08 ok | 0 | 1 | 0 | 11 | 0 | 0.10x to 1.25x |
+| CTC | gradcheck ok, parity 1.4e-05 ok | 0 | 2 | 0 | 10 | 0 | 0.11x to 1.30x |
+| Quantile/Pinball | gradcheck ok, parity 1.8e-08 ok | 10 | 0 | 0 | 2 | 0 | 1.01x to 16.48x |
+| Hinge | gradcheck ok, parity 2.2e-07 ok | 4 | 1 | 0 | 7 | 0 | 0.62x to 2.05x |
+| MultiMargin | gradcheck ok, parity 2.6e-06 ok | 7 | 0 | 0 | 5 | 0 | 0.13x to 7.91x |
+| MultiLabelSoftMargin | gradcheck ok, parity 1.5e-07 ok | 6 | 0 | 0 | 6 | 0 | 0.34x to 4.83x |
+| PoissonNLL | gradcheck ok, parity 7.2e-08 ok | 2 | 1 | 1 | 8 | 0 | 0.25x to 1.54x |
+| GaussianNLL | gradcheck ok, parity 1.1e-07 ok | 12 | 0 | 0 | 0 | 0 | 2.04x to 10.79x |
+| VICReg | gradcheck ok, parity 2.2e-07 ok | 2 | 2 | 1 | 7 | 0 | 0.22x to 1.98x |
+| Barlow Twins | gradcheck ok, parity 7.5e-07 ok | 1 | 0 | 0 | 11 | 0 | 0.18x to 1.54x |
+| DINO | gradcheck ok, parity 1.2e-06 ok | 11 | 0 | 0 | 1 | 0 | 1.10x to 5.21x |
 <!-- b2x-gate:end -->
 
 ### Trial on the development server (information only, not the gate)
