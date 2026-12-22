@@ -1911,13 +1911,11 @@ Headroom = best PyTorch time (eager or `torch.compile`) / an estimated floor (me
 
 The 51 items of section 2.13 that B2 left to PyTorch (activations, normalizations, dropout
 variants, losses): each now has an API in `alrust.nn` and a Rust kernel, tested against PyTorch and
-float64 references. Rules: DECISIONS.md, "B2 backfill, build rule" and "B2 backfill, gate". Until
-the gate has run on the reference machine every item runs PyTorch (`router.B2X_CAPABILITIES` is
-empty).
+float64 references. Rules: DECISIONS.md, "B2 backfill, build rule", "B2 backfill, gate" and
+"B2 backfill, routing". The gate below has run; Rust runs only at the shapes that the routing rule
+opens (152 of the 612 gate rows), PyTorch everywhere else.
 
 ### Gate on the reference machine
-
-`UNVERIFIED`: not run yet. Command: `python python/benchmarks/bench_b2x.py --update-benchmarks`.
 
 <!-- b2x-gate:begin -->
 Gate run. **VERIFIED (local)** 2026-12-23 04:55, `python python/benchmarks/bench_b2x.py --update-benchmarks`. Windows-10-10.0.19045-SP0, AMD64 Family 25 Model 33 Stepping 0, AuthenticAMD, Python 3.12.10, PyTorch 2.14.1+cu126, 8 threads, CPU capability AVX2, 88 minutes.

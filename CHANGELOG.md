@@ -35,6 +35,8 @@ All notable changes to `alrust` are documented in this file.
 
 ### Changed
 - An LSTM with `proj_size` no longer raises an error: it runs in PyTorch.
+- The B2 backfill kernels now run in Rust on AVX2 CPUs, in `float32`, at the shapes where the gate on the reference
+  machine passed them (152 of 612 gate rows; DECISIONS.md, "B2 backfill, routing"); PyTorch everywhere else.
 - Faster Rust kernels for the B2 backfill items (still not used until their gate passes): vectorized `float32` `tanh`,
   `ln`, `ln(1 + u)` and softplus core; point-wise and class losses computed in the input's type; LayerNorm, GroupNorm
   and BatchNorm moments in one read of the data, with explicit AVX2 sums; DINO's gradient in 8 lanes and in parallel;

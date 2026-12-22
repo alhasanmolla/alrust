@@ -61,10 +61,12 @@ torch.Size([]) torch.Size([])
 
 ## Where the Rust kernels run
 
-Every item has a Rust kernel, forward and backward, for `float32` and `float64`. They run only on CPUs that passed the
-speed gate on the reference machine; that gate has not run yet, so for now **every call runs PyTorch's operation**
-(`alrust.router.B2X_CAPABILITIES` is empty). Each module says so with `backend = "rust+torch"`. Results agree with PyTorch
-up to rounding either way.
+Every item has a Rust kernel, forward and backward, for `float32` and `float64`. The Rust kernel runs only where the
+speed gate on the reference machine (Ryzen 7 5800X, AVX2) found it faster than PyTorch: `float32` on an AVX2 CPU, and only
+for the operations and shapes that the gate opened (DECISIONS.md, "B2 backfill, routing"; for example DINO at most sizes,
+Dropout from 256 x 256 up, the ELU family and Softplus at around a million values). Everywhere else, and on any other
+CPU, the call runs PyTorch's operation. Each module says so with `backend = "rust+torch"`. Results agree with PyTorch up
+to rounding either way.
 
 Two differences are by design:
 

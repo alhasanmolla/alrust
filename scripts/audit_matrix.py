@@ -646,8 +646,9 @@ B_B2X = (
     "reference machine; `probe_b2x_gpu.py` not run on the RTX 3060"
 )
 B2X_ACTION = (
-    "B2 backfill: Rust kernel built and tested; tiered gate pending on the Ryzen, GPU probe "
-    "pending on the RTX 3060; runs PyTorch meanwhile"
+    "B2 backfill: Rust kernel built and tested; gate run on the Ryzen (BENCHMARKS.md); Rust only "
+    "at the shapes DECISIONS.md, B2 backfill, routing opens, PyTorch elsewhere; GPU probe pending "
+    "on the RTX 3060"
 )
 
 RULES: list[tuple[str, Rule]] = [

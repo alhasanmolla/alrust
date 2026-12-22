@@ -18,7 +18,7 @@ import torch.nn as nn
 import torch.nn.functional as F
 
 import alrust
-from alrust import _raw, router
+from alrust import _b2x_routes, _raw, router
 from alrust import activation as A
 from alrust import loss as L
 from alrust import norm as N
@@ -675,11 +675,57 @@ def test_large_shapes(rust: Any, name: str, dtype: torch.dtype) -> None:
         torch.testing.assert_close(got.double(), exp, atol=rel * scale * 0.1, rtol=rel)
 
 
-@pytest.mark.parametrize("name", ["ReLU", "Softmax", "LayerNorm", "MSE", "CrossEntropy"])
-def test_rust_off_by_default(name: str) -> None:
-    """Until the gate passes, no CPU is in the capability set: PyTorch runs."""
-    assert frozenset() == router.B2X_CAPABILITIES
-    assert not router.use_rust_b2("relu", 4, 4, torch.float32, False)
+def test_routing_follows_the_gate(monkeypatch: pytest.MonkeyPatch) -> None:
+    """DECISIONS.md, "B2 backfill, routing": AVX2 and float32 only, open points only, nothing
+    outside the measured range, cells halfway (log scale) between measured values."""
+    assert frozenset({"AVX2"}) == router.B2X_CAPABILITIES
+    monkeypatch.setattr(torch.backends.cpu, "get_cpu_capability", lambda: "AVX2")
+    table = _b2x_routes.TABLE
+    opened = 0
+    for (kind, training), (rs, ws, open_points) in table.items():
+        for r in rs:
+            for w in ws:
+                want = (r, w) in open_points
+                opened += want
+                assert router.use_rust_b2(kind, r, w, torch.float32, training) is want
+                assert not router.use_rust_b2(kind, r, w, torch.float64, training)
+        # outside the measured range: PyTorch
+        assert not router.use_rust_b2(kind, rs[-1] + 1, ws[-1], torch.float32, training)
+        assert not router.use_rust_b2(kind, rs[0], ws[-1] * 2, torch.float32, training)
+        if rs[0] > 1:
+            assert not router.use_rust_b2(kind, rs[0] - 1, ws[0], torch.float32, training)
+    assert opened > 0
+    # a cell ends halfway in log scale: 1 and 256 meet at 16
+    assert router._measured_cell(15, (1, 256, 4096)) == 1
+    assert router._measured_cell(16, (1, 256, 4096)) == 256
+    assert router._measured_cell(1023, (1, 256, 4096)) == 256
+    assert router._measured_cell(1024, (1, 256, 4096)) == 4096
+    assert router._measured_cell(4097, (1, 256, 4096)) is None
+    # an operation the gate never reached stays in PyTorch
+    assert not router.use_rust_b2("huber", 1, 65536, torch.float32, False)
+    for cap in ("AVX512", "DEFAULT"):
+        monkeypatch.setattr(torch.backends.cpu, "get_cpu_capability", lambda c=cap: c)
+        assert not any(
+            router.use_rust_b2(k, rs[0], ws[0], torch.float32, t)
+            for (k, t), (rs, ws, _) in table.items()
+        )
+
+
+def test_the_dino_gate_rows_go_to_rust(monkeypatch: pytest.MonkeyPatch) -> None:
+    """DINO passed 11 of 12 gate rows; through the module those shapes now ask Rust."""
+    monkeypatch.setattr(torch.backends.cpu, "get_cpu_capability", lambda: "AVX2")
+    asked: list[bool] = []
+    real = router.use_rust_b2
+
+    def spy(*a: Any) -> bool:
+        asked.append(real(*a))
+        return asked[-1]
+
+    monkeypatch.setattr(router, "use_rust_b2", spy)
+    s = torch.randn(2, 256, 4096)
+    t = torch.randn(2, 256, 4096)
+    L.dino_loss(s, t, torch.zeros(1, 4096))
+    assert asked == [True]
 
 
 def test_nan_and_inf_follow_pytorch(rust: Any) -> None:

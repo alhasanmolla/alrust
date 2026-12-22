@@ -403,3 +403,45 @@ its docstring:
 
 GPU: no CUDA kernel is written for a backfill item before `probe_b2x_gpu.py` has run on the
 RTX 3060 and shown room under the build rule. The server that writes the code has no GPU.
+
+## B2 backfill, routing
+
+Written on 2026-12-23 after the gate ran on the reference machine (Ryzen 7 5800X, Windows 10, PyTorch 2.14.1, 8
+threads, AVX2; BENCHMARKS.md, "B2 backfill") and before the routing shipped. As for B1: Rust may only take `HERO` or
+`ADOPT` rows, and a rule drawn by shape must leave out every `CANDIDATE_LOW_MARGIN` and `DELEGATE` row in its range.
+
+**Gate validity.** Full run: all 51 items, 612 rows, `torch.compile` baseline compiled for 306 of 306 shapes (the
+compiler was found this time: Visual Studio Build Tools from a developer shell, with PyTorch's cache moved to a folder
+without spaces), every gradcheck and parity check passed. Result: 130 `HERO`, 28 `ADOPT`, 24 `CANDIDATE_LOW_MARGIN`,
+430 `DELEGATE`, 0 `INCOMPLETE`.
+
+**One gap in the gate.** For 9 losses (KL, BCE, BCE with logits, sigmoid focal, Dice/IoU/Tversky, margin ranking, hinge
+embedding, multi-label soft margin, Poisson NLL) the gate's training rows gave the target a gradient too. alrust's
+kernels give no gradient for those targets, so these 54 rows ran PyTorch on both sides and say nothing about the Rust
+kernels. In ordinary training the target has no gradient; that case was not measured, so it stays in PyTorch.
+
+**Rule** (`router.use_rust_b2`, table `python/alrust/_b2x_routes.py`, written by `python/benchmarks/b2x_routes.py`
+from `reports/b2x_gate.json`). Rust if all of these hold, PyTorch otherwise:
+
+1. The CPU capability is AVX2 (`B2X_CAPABILITIES = {"AVX2"}`). Other CPUs were not gated.
+2. `float32`. `float64` was not gated.
+3. The router's own arguments, as the modules pass them, fall in an open cell. The script ran every gate row once and
+   recorded those arguments (operation, rows, width, training), which are not always the gate's rows x width:
+   element-wise operations pass `(1, number of values)`, BatchNorm `(channels, values per channel)`, and so on. A
+   measured point is open only if every gate row that maps to it is `HERO` or `ADOPT` (two gate rows can map to one
+   point: 256 x 4096 and 4096 x 256 have the same number of values, and InfoNCE calls the cross-entropy kernel).
+4. A request belongs to the measured point whose cell holds it: per axis, cells end halfway (log scale) between
+   measured values, as `router.to_ranges` does, and nothing outside the smallest and largest measured value is
+   open.
+
+**Rows.** Of the 612 gate rows, 152 go to Rust (125 `HERO`, 27 `ADOPT`); no `CANDIDATE_LOW_MARGIN` or `DELEGATE` row
+does. 6 passing rows stay in PyTorch because they share a point with a row that did not pass (for example
+cross-entropy at 4096 x 4096 in training, which shares its point with InfoNCE). 124 of 485 points are open.
+`test_b2_backfill.py::test_routing_follows_the_gate` checks the table, the cells and the CPU and dtype limits; the
+script was checked against the gate file: no row that failed maps to an open point.
+
+**How this can change, and only with a new measurement written down first.**
+
+- Training of the 9 losses above with a target that has no gradient: gate rows with that setting, same tiers.
+- Other shapes, thread counts, AVX-512, `float64`: not measured.
+- A kernel that changes after this gate must pass the gate again before its rows stay open.

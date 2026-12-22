@@ -250,3 +250,49 @@ toolchain); the new AVX2 code follows the pattern of `native.rs`, which that job
 - The GPU probe on the RTX 3060: `python python/benchmarks/probe_b2x_gpu.py`.
 - PReLU, VICReg, Barlow Twins, CTC and NLL were not part of this round and stay slow on the server.
 - B1 backfill (section 2.4).
+
+## B2 backfill, gate and routing (2026-12-23)
+
+The gate ran on the reference machine (DECISIONS.md, "B2 backfill, routing"; BENCHMARKS.md, "B2 backfill"). An item
+counts as `VERIFIED-PASS` if the routing sends at least one of its gate rows to Rust, and as `VERIFIED-DELEGATE` if the
+gate ran its Rust kernel and none of its rows passed. The 52 backfill items of AUDIT_MATRIX.md map onto the gate's 51
+items (Dice, IoU/Jaccard and Tversky share one gate item; Focal has two, softmax and sigmoid).
+
+### Counts (rule 4)
+
+| Section | Total required (N) | VERIFIED-PASS (X) | VERIFIED-DELEGATE (Y) | PENDING-TARGET | MISSING/STUB (Z) |
+| :--- | :--- | :--- | :--- | :--- | :--- |
+| 2.13 (B2 and backfill) | 61 | 37 (GELU, SiLU, Mish from phase 1; 34 backfill items) | 18 | 6 (the B2 items: GLU, SwiGLU, GeGLU, ReGLU, Sparsemax, RMSNorm) | 0 |
+
+X + Y = 55, not 61: the B2 gate (`bench_b2.py`) has not run yet, so by rule 4 section 2.13 is not complete.
+
+- `VERIFIED-PASS` (34): ELU, SELU, CELU, Softplus, Softsign, Tanh, Sigmoid, LogSigmoid, Softmax, LogSoftmax, GroupNorm,
+  InstanceNorm, SpectralNorm, LocalResponseNorm, Dropout, KL, BCE, BCEWithLogits, MSE, L1, SmoothL1/Huber, Focal, Margin,
+  CosineEmbedding, CTC, Quantile/Pinball, Hinge, MultiMargin, MultiLabelSoftMargin, PoissonNLL, GaussianNLL, VICReg,
+  Barlow Twins, DINO.
+- `VERIFIED-DELEGATE` (18): ReLU, LeakyReLU, PReLU, Hardswish, Hardsigmoid, Gumbel-Softmax, LayerNorm, BatchNorm, WeightNorm,
+  DropPath, Stochastic Depth, CrossEntropy, NLL, Dice, IoU/Jaccard, Tversky, Contrastive/InfoNCE, Triplet. Each has a
+  built and gated Rust kernel (the prototype that rule 2 asks for). Dice, IoU/Jaccard and Tversky are `DELEGATE` on their
+  inference rows only: their training rows were not measured with Rust (see below).
+
+### Mistakes found
+
+- The gate gave every floating-point input a gradient in training rows, including the targets of 9 losses. Their
+  kernels give no target gradient, so those 54 rows timed PyTorch against PyTorch. The routing keeps that case
+  closed; measuring ordinary training (target without a gradient) needs gate rows of its own.
+- The first `torch.compile` attempt failed again because of the space in the Windows user folder; fixed by moving
+  PyTorch's compile cache, not by changing the gate.
+
+### Checked
+
+On the server: all Python tests (744 passed, 18 skipped), including the new routing test; ruff, mypy; `audit_matrix.py
+--check`; the routing script run against the gate's JSON file (152 rows to Rust, none that failed). On the reference
+machine: the gate itself. Not yet run there: the test suite with the routing on (the server has AVX-512, so the
+routing is off there except in the routing test).
+
+### Open
+
+- The B2 gate (`bench_b2.py`, 144 rows) on the reference machine, in the same developer shell.
+- Gate rows for ordinary training of the 9 losses above.
+- The GPU probe on the RTX 3060 (`probe_b2x_gpu.py`).
+- B1 backfill (section 2.4).

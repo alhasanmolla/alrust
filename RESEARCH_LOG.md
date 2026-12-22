@@ -387,3 +387,26 @@ already faster than PyTorch at the mid and large sizes, with two exceptions that
   value in task order, so the result does not depend on the thread count. On the server: 935 to 693 us (PyTorch 560 us).
 
 Both were found and fixed before the gate, so their gate rows will measure the fixed kernels.
+
+## R11. B2 backfill: the gate on the reference machine
+
+Ryzen 7 5800X, Windows 10, PyTorch 2.14.1, 8 threads, AVX2, 2026-12-23, 88 minutes, `VERIFIED (reference machine)`.
+`torch.compile` ran this time (306 of 306 shapes); two things were needed: the compiler from a Visual Studio developer
+shell, and PyTorch's compile cache moved to a folder without spaces (`TORCHINDUCTOR_CACHE_DIR`), because PyTorch passes
+the cache paths to `cl` without quotes and the Windows user folder has a space in its name.
+
+**Result.** 130 `HERO`, 28 `ADOPT`, 24 `CANDIDATE_LOW_MARGIN`, 430 `DELEGATE` of 612 rows. Under the routing rule
+(DECISIONS.md, "B2 backfill, routing") 152 rows go to Rust. Every row of GaussianNLL, 11 of DINO, 9 each of Dropout and
+Quantile/Pinball, 7 of MultiMargin; most of the element-wise functions built on `exp` at about a million values, but
+not at 16 million (bound by memory there) and not below 65536 values, where alrust's per-call cost decides.
+
+**What did not pass, and why it most likely did not.**
+
+- Small inputs (1 x 256 to 256 x 256) of almost every item: a call through alrust's module costs more than PyTorch's
+  own (routing, argument checks, allocation, the `autograd.Function`). This round did not touch that cost.
+- LayerNorm and BatchNorm: at best even with PyTorch (up to 1.0x) at the larger sizes; even is not a pass.
+  Cross-entropy passed once (4096 x 4096, training, 1.70x), but InfoNCE calls the same kernel at that point and did not
+  pass, so the point stays closed.
+- PReLU, WeightNorm, SpectralNorm, Triplet, CosineEmbedding, NLL: 0.03x to 0.7x at the larger sizes. These kernels
+  were not part of the optimization round.
+- Training of 9 losses was not measured with Rust (DECISIONS.md, "One gap in the gate").

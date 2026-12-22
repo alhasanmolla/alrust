@@ -29,7 +29,7 @@ from pathlib import Path
 
 import torch
 
-from . import _alrust_rs
+from . import _alrust_rs, _b2x_routes
 
 GATE = 1.3
 
@@ -260,8 +260,9 @@ def use_rust_scan(
 # their gate. Empty until the gate has run on the reference machine (DECISIONS.md, "Batch B2").
 B2_CAPABILITIES: frozenset[str] = frozenset()
 B2_KINDS = ("glu", "swiglu", "geglu", "geglu_tanh", "reglu", "sparsemax", "rms_norm")
-# B2 backfill (the rest of section 2.13): its own capability set, empty until its gate has run.
-B2X_CAPABILITIES: frozenset[str] = frozenset()
+# B2 backfill (the rest of section 2.13): the CPU on which its gate ran (Ryzen 7 5800X, AVX2), and a
+# shape table per operation from that gate (DECISIONS.md, "B2 backfill, routing").
+B2X_CAPABILITIES: frozenset[str] = frozenset({"AVX2"})
 B2X_KINDS = (
     "relu",
     "leaky_relu",
@@ -321,15 +322,43 @@ def use_rust_b2(kind: str, rows: int, width: int, dtype: torch.dtype, training: 
     in the set until the gate has passed; then a shape rule is written down before it ships.
     """
     if kind in B2_KINDS:
-        caps = B2_CAPABILITIES
-    elif kind in B2X_KINDS:
-        caps = B2X_CAPABILITIES
-    else:
+        if _calibrating:
+            return True
+        del rows, width, training  # one rule for all shapes until the gate says otherwise
+        return dtype is torch.float32 and torch.backends.cpu.get_cpu_capability() in B2_CAPABILITIES
+    if kind not in B2X_KINDS:
         raise ValueError(f"unknown operation {kind!r}")
     if _calibrating:
         return True
-    del rows, width, training  # one rule for all shapes until the gate says otherwise
-    return dtype is torch.float32 and torch.backends.cpu.get_cpu_capability() in caps
+    if (
+        dtype is not torch.float32
+        or torch.backends.cpu.get_cpu_capability() not in B2X_CAPABILITIES
+    ):
+        return False
+    return b2x_open(kind, rows, width, training)
+
+
+def _measured_cell(value: int, measured: tuple[int, ...]) -> int | None:
+    """The measured value whose cell holds ``value``: cells end halfway (log scale) between
+    measured values, as in :func:`to_ranges`; outside the measured range, ``None``."""
+    if not measured or value < measured[0] or value > measured[-1]:
+        return None
+    for here, above in zip(measured, measured[1:], strict=False):
+        if value < math.sqrt(here * above):
+            return here
+    return measured[-1]
+
+
+def b2x_open(kind: str, rows: int, width: int, training: bool) -> bool:
+    """Whether the B2 backfill gate opened this operation, mode and shape to Rust (the router's
+    own ``rows`` and ``width``, as the modules pass them)."""
+    entry = _b2x_routes.TABLE.get((kind, training))
+    if entry is None:
+        return False
+    measured_rows, measured_widths, open_points = entry
+    r = _measured_cell(rows, measured_rows)
+    w = _measured_cell(width, measured_widths)
+    return r is not None and w is not None and (r, w) in open_points
 
 
 def _speedup(ours: Callable[[], object], ref: Callable[[], object], budget_s: float) -> float:
