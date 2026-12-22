@@ -21,6 +21,7 @@ use alrust_core::cells::{
 };
 use alrust_core::error::AlRustError;
 use alrust_core::gemm::{GemmBackend, KernelFloat};
+use alrust_core::glu::{GluKind, glu_backward, glu_forward, glu_may_parallelize};
 use alrust_core::graph::{SAMPLE_PAR_THRESHOLD, csr_sample_neighbors, csr_sample_subgraph};
 use alrust_core::gru::{
     GruGradsMut, GruInput, GruTape, packed_gru_backward_into, packed_gru_forward_into,
@@ -29,6 +30,7 @@ use alrust_core::lstm::{
     LstmGradsMut, LstmInput, LstmTape, lstm_may_parallelize, packed_lstm_backward_into,
     packed_lstm_forward_into,
 };
+use alrust_core::rms_norm::{rms_norm_backward, rms_norm_forward, rms_norm_may_parallelize};
 use alrust_core::rnn::{
     PreparedRnnWeights, RnnGradsMut, jagged_layout, jagged_tanh_rnn_forward_into,
     packed_tanh_rnn_backward, packed_tanh_rnn_backward_into, packed_tanh_rnn_forward,
@@ -38,6 +40,7 @@ use alrust_core::scan::{
     Lanes, complex_scan_backward, complex_scan_columns_backward, complex_scan_columns_forward,
     complex_scan_forward, linear_scan_backward, linear_scan_forward, scan_may_parallelize,
 };
+use alrust_core::sparsemax::{sparsemax_backward, sparsemax_forward, sparsemax_may_parallelize};
 use alrust_core::stack::{Columns, copy_may_parallelize, copy_rows, reversed_rows};
 use numpy::ndarray::{Array, IxDyn};
 use numpy::{
@@ -2212,8 +2215,251 @@ fn panic_for_tests(py: Python<'_>, parallel: bool) -> PyResult<()> {
     })
 }
 
+// ---------------------------------------------------------------------------------------------
+// Batch B2: gated linear units and sparsemax
+
+fn glu_kind(name: &str) -> PyResult<GluKind> {
+    match name {
+        "glu" | "sigmoid" => Ok(GluKind::Sigmoid),
+        "swiglu" | "silu" => Ok(GluKind::Silu),
+        "geglu" | "gelu" => Ok(GluKind::Gelu),
+        "geglu_tanh" | "gelu_tanh" => Ok(GluKind::GeluTanh),
+        "reglu" | "relu" => Ok(GluKind::Relu),
+        other => Err(PyValueError::new_err(format!(
+            "unknown gated linear unit {other:?}"
+        ))),
+    }
+}
+
+fn glu_fwd_typed<T: KernelFloat>(
+    py: Python<'_>,
+    kind: GluKind,
+    (rows, width): (usize, usize),
+    (x, y): (usize, usize),
+) -> PyResult<()> {
+    let n = rows
+        .checked_mul(width)
+        .ok_or_else(|| PyValueError::new_err("too many values"))?;
+    // SAFETY: `_raw.py` passes addresses of live contiguous CPU tensors of these sizes; the output
+    // was just allocated and is not aliased.
+    let (x, y) = unsafe { (input_at::<T>(x, 2 * n)?, output_at::<T>(y, n)?) };
+    run_detached(py, glu_may_parallelize(rows, width), || {
+        glu_forward(kind, rows, width, x, y)
+    })
+}
+
+/// `y = x[..., :w] * act(x[..., w:])` for `rows` rows of `2 * width` values.
+#[pyfunction]
+fn glu_fwd_at(
+    py: Python<'_>,
+    double: bool,
+    kind: &str,
+    shape: (usize, usize),
+    io: (usize, usize),
+) -> PyResult<()> {
+    let kind = glu_kind(kind)?;
+    if double {
+        glu_fwd_typed::<f64>(py, kind, shape, io)
+    } else {
+        glu_fwd_typed::<f32>(py, kind, shape, io)
+    }
+}
+
+fn glu_bwd_typed<T: KernelFloat>(
+    py: Python<'_>,
+    kind: GluKind,
+    (rows, width): (usize, usize),
+    (x, g, gx): (usize, usize, usize),
+) -> PyResult<()> {
+    let n = rows
+        .checked_mul(width)
+        .ok_or_else(|| PyValueError::new_err("too many values"))?;
+    // SAFETY: as in `glu_fwd_typed`.
+    let (x, g, gx) = unsafe {
+        (
+            input_at::<T>(x, 2 * n)?,
+            input_at::<T>(g, n)?,
+            output_at::<T>(gx, 2 * n)?,
+        )
+    };
+    run_detached(py, glu_may_parallelize(rows, width), || {
+        glu_backward(kind, rows, width, x, g, gx)
+    })
+}
+
+/// Gradient of `glu_fwd_at` with respect to `x`.
+#[pyfunction]
+fn glu_bwd_at(
+    py: Python<'_>,
+    double: bool,
+    kind: &str,
+    shape: (usize, usize),
+    io: (usize, usize, usize),
+) -> PyResult<()> {
+    let kind = glu_kind(kind)?;
+    if double {
+        glu_bwd_typed::<f64>(py, kind, shape, io)
+    } else {
+        glu_bwd_typed::<f32>(py, kind, shape, io)
+    }
+}
+
+fn sparsemax_fwd_typed<T: KernelFloat>(
+    py: Python<'_>,
+    (rows, width): (usize, usize),
+    (z, y): (usize, usize),
+) -> PyResult<()> {
+    let n = rows
+        .checked_mul(width)
+        .ok_or_else(|| PyValueError::new_err("too many values"))?;
+    // SAFETY: as in `glu_fwd_typed`.
+    let (z, y) = unsafe { (input_at::<T>(z, n)?, output_at::<T>(y, n)?) };
+    run_detached(py, sparsemax_may_parallelize(rows, width), || {
+        sparsemax_forward(rows, width, z, y)
+    })
+}
+
+/// Sparsemax of `rows` rows of `width` values.
+#[pyfunction]
+fn sparsemax_fwd_at(
+    py: Python<'_>,
+    double: bool,
+    shape: (usize, usize),
+    io: (usize, usize),
+) -> PyResult<()> {
+    if double {
+        sparsemax_fwd_typed::<f64>(py, shape, io)
+    } else {
+        sparsemax_fwd_typed::<f32>(py, shape, io)
+    }
+}
+
+fn sparsemax_bwd_typed<T: KernelFloat>(
+    py: Python<'_>,
+    (rows, width): (usize, usize),
+    (y, g, gz): (usize, usize, usize),
+) -> PyResult<()> {
+    let n = rows
+        .checked_mul(width)
+        .ok_or_else(|| PyValueError::new_err("too many values"))?;
+    // SAFETY: as in `glu_fwd_typed`.
+    let (y, g, gz) = unsafe {
+        (
+            input_at::<T>(y, n)?,
+            input_at::<T>(g, n)?,
+            output_at::<T>(gz, n)?,
+        )
+    };
+    run_detached(py, sparsemax_may_parallelize(rows, width), || {
+        sparsemax_backward(rows, width, y, g, gz)
+    })
+}
+
+/// Gradient of `sparsemax_fwd_at`, from its output and the output gradient.
+#[pyfunction]
+fn sparsemax_bwd_at(
+    py: Python<'_>,
+    double: bool,
+    shape: (usize, usize),
+    io: (usize, usize, usize),
+) -> PyResult<()> {
+    if double {
+        sparsemax_bwd_typed::<f64>(py, shape, io)
+    } else {
+        sparsemax_bwd_typed::<f32>(py, shape, io)
+    }
+}
+
+fn rms_norm_fwd_typed<T: KernelFloat>(
+    py: Python<'_>,
+    (rows, width): (usize, usize),
+    eps: f64,
+    weighted: bool,
+    (x, w, y, r): (usize, usize, usize, usize),
+) -> PyResult<()> {
+    let n = rows
+        .checked_mul(width)
+        .ok_or_else(|| PyValueError::new_err("too many values"))?;
+    let wl = if weighted { width } else { 0 };
+    // SAFETY: as in `glu_fwd_typed`; without a weight its address is not read (length 0).
+    let (x, w, y, r) = unsafe {
+        (
+            input_at::<T>(x, n)?,
+            input_at::<T>(w, wl)?,
+            output_at::<T>(y, n)?,
+            output_at::<T>(r, rows)?,
+        )
+    };
+    let eps = T::from_f64(eps);
+    run_detached(py, rms_norm_may_parallelize(rows, width), || {
+        rms_norm_forward(rows, width, eps, w, x, y, r)
+    })
+}
+
+/// RMSNorm of `rows` rows of `width` values, with an optional weight; also returns `1 / rms`.
+#[pyfunction]
+fn rms_norm_fwd_at(
+    py: Python<'_>,
+    double: bool,
+    shape: (usize, usize),
+    eps: f64,
+    weighted: bool,
+    io: (usize, usize, usize, usize),
+) -> PyResult<()> {
+    if double {
+        rms_norm_fwd_typed::<f64>(py, shape, eps, weighted, io)
+    } else {
+        rms_norm_fwd_typed::<f32>(py, shape, eps, weighted, io)
+    }
+}
+
+fn rms_norm_bwd_typed<T: KernelFloat>(
+    py: Python<'_>,
+    (rows, width): (usize, usize),
+    weighted: bool,
+    (w, x, r, g, gx, gw): (usize, usize, usize, usize, usize, usize),
+) -> PyResult<()> {
+    let n = rows
+        .checked_mul(width)
+        .ok_or_else(|| PyValueError::new_err("too many values"))?;
+    let wl = if weighted { width } else { 0 };
+    // SAFETY: as in `rms_norm_fwd_typed`.
+    let (w, x, r, g, gx, gw) = unsafe {
+        (
+            input_at::<T>(w, wl)?,
+            input_at::<T>(x, n)?,
+            input_at::<T>(r, rows)?,
+            input_at::<T>(g, n)?,
+            output_at::<T>(gx, n)?,
+            output_at::<T>(gw, wl)?,
+        )
+    };
+    run_detached(py, rms_norm_may_parallelize(rows, width), || {
+        rms_norm_backward(rows, width, w, x, r, g, gx, gw)
+    })
+}
+
+/// Gradient of `rms_norm_fwd_at` with respect to the input and, with a weight, the weight.
+#[pyfunction]
+fn rms_norm_bwd_at(
+    py: Python<'_>,
+    double: bool,
+    shape: (usize, usize),
+    weighted: bool,
+    io: (usize, usize, usize, usize, usize, usize),
+) -> PyResult<()> {
+    if double {
+        rms_norm_bwd_typed::<f64>(py, shape, weighted, io)
+    } else {
+        rms_norm_bwd_typed::<f32>(py, shape, weighted, io)
+    }
+}
+
+mod b2x;
+
 #[pymodule]
 fn _alrust_rs(m: &Bound<'_, PyModule>) -> PyResult<()> {
+    b2x::register(m)?;
     m.add_function(wrap_pyfunction!(version, m)?)?;
     m.add_function(wrap_pyfunction!(set_num_threads, m)?)?;
     m.add_function(wrap_pyfunction!(get_num_threads, m)?)?;
@@ -2235,6 +2481,12 @@ fn _alrust_rs(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add_function(wrap_pyfunction!(gru_bwd_at, m)?)?;
     m.add_function(wrap_pyfunction!(copy_rows_at, m)?)?;
     m.add_function(wrap_pyfunction!(linear_scan_fwd_at, m)?)?;
+    m.add_function(wrap_pyfunction!(glu_fwd_at, m)?)?;
+    m.add_function(wrap_pyfunction!(glu_bwd_at, m)?)?;
+    m.add_function(wrap_pyfunction!(sparsemax_fwd_at, m)?)?;
+    m.add_function(wrap_pyfunction!(sparsemax_bwd_at, m)?)?;
+    m.add_function(wrap_pyfunction!(rms_norm_fwd_at, m)?)?;
+    m.add_function(wrap_pyfunction!(rms_norm_bwd_at, m)?)?;
     m.add_function(wrap_pyfunction!(linear_scan_bwd_at, m)?)?;
     m.add_function(wrap_pyfunction!(complex_columns_fwd_at, m)?)?;
     m.add_function(wrap_pyfunction!(complex_columns_bwd_at, m)?)?;

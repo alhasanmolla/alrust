@@ -256,6 +256,82 @@ def use_rust_scan(
     )
 
 
+# Batch B2 (gated linear units, sparsemax, RMSNorm): CPU capabilities on which the kernels passed
+# their gate. Empty until the gate has run on the reference machine (DECISIONS.md, "Batch B2").
+B2_CAPABILITIES: frozenset[str] = frozenset()
+B2_KINDS = ("glu", "swiglu", "geglu", "geglu_tanh", "reglu", "sparsemax", "rms_norm")
+# B2 backfill (the rest of section 2.13): its own capability set, empty until its gate has run.
+B2X_CAPABILITIES: frozenset[str] = frozenset()
+B2X_KINDS = (
+    "relu",
+    "leaky_relu",
+    "elu",
+    "selu",
+    "celu",
+    "hardswish",
+    "hardsigmoid",
+    "softplus",
+    "softsign",
+    "tanh",
+    "sigmoid",
+    "logsigmoid",
+    "prelu",
+    "softmax",
+    "log_softmax",
+    "gumbel_softmax",
+    "layer_norm",
+    "group_norm",
+    "batch_norm",
+    "lrn",
+    "weight_norm",
+    "spectral_norm",
+    "dropout",
+    "scale_rows",
+    "mse",
+    "l1",
+    "smooth_l1",
+    "huber",
+    "bce",
+    "bce_logits",
+    "quantile",
+    "kl",
+    "poisson_nll",
+    "gaussian_nll",
+    "margin_ranking",
+    "hinge_embedding",
+    "sigmoid_focal",
+    "cross_entropy",
+    "nll",
+    "focal",
+    "multi_margin",
+    "cosine_embedding",
+    "triplet",
+    "ctc",
+    "tversky",
+    "vicreg",
+    "barlow",
+    "dino",
+)
+
+
+def use_rust_b2(kind: str, rows: int, width: int, dtype: torch.dtype, training: bool) -> bool:
+    """True if a B2 operation should run in Rust: ``float32`` on CPUs in :data:`B2_CAPABILITIES`.
+
+    ``width`` is the output width (half the input width for the gated linear units). No CPU is
+    in the set until the gate has passed; then a shape rule is written down before it ships.
+    """
+    if kind in B2_KINDS:
+        caps = B2_CAPABILITIES
+    elif kind in B2X_KINDS:
+        caps = B2X_CAPABILITIES
+    else:
+        raise ValueError(f"unknown operation {kind!r}")
+    if _calibrating:
+        return True
+    del rows, width, training  # one rule for all shapes until the gate says otherwise
+    return dtype is torch.float32 and torch.backends.cpu.get_cpu_capability() in caps
+
+
 def _speedup(ours: Callable[[], object], ref: Callable[[], object], budget_s: float) -> float:
     """PyTorch time / Rust time, from alternating single calls (medians)."""
     for _ in range(3):

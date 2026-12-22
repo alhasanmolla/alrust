@@ -726,3 +726,851 @@ def cell_backward(
         (gu.data_ptr(), _addr(gx), _addr(g1), _addr(g2), g0.data_ptr()),
     )
     return gu, gx, None if g1 is None else g1.sum(0), None if g2 is None else g2.sum(0), g0
+
+
+# ---------------------------------------------------------------------------------------------
+# Batch B2: gated linear units and sparsemax, on (rows, width) tensors
+
+
+def _rows_of(name: str, t: torch.Tensor) -> tuple[int, int]:
+    if t.dim() != 2:
+        raise ValueError(f"{name} must be (rows, width), got {tuple(t.shape)}")
+    return int(t.shape[0]), int(t.shape[1])
+
+
+def glu_forward(kind: str, x: torch.Tensor) -> torch.Tensor:
+    """``a * act(b)`` for ``x = [a, b]`` along the last dimension; ``x`` is ``(rows, 2 * w)``."""
+    rows, two_w = _rows_of("x", x)
+    if two_w % 2:
+        raise ValueError("the last dimension of x must be even")
+    _check_scan(x.dtype, {"x": (x, (rows, two_w))})
+    y = x.new_empty((rows, two_w // 2))
+    _alrust_rs.glu_fwd_at(
+        x.dtype is torch.float64, kind, (rows, two_w // 2), (x.data_ptr(), y.data_ptr())
+    )
+    return y
+
+
+def glu_backward(kind: str, x: torch.Tensor, g: torch.Tensor) -> torch.Tensor:
+    """Gradient of :func:`glu_forward` with respect to ``x``."""
+    rows, two_w = _rows_of("x", x)
+    if two_w % 2:
+        raise ValueError("the last dimension of x must be even")
+    _check_scan(x.dtype, {"x": (x, (rows, two_w)), "g": (g, (rows, two_w // 2))})
+    gx = torch.empty_like(x)
+    _alrust_rs.glu_bwd_at(
+        x.dtype is torch.float64,
+        kind,
+        (rows, two_w // 2),
+        (x.data_ptr(), g.data_ptr(), gx.data_ptr()),
+    )
+    return gx
+
+
+def sparsemax_forward(z: torch.Tensor) -> torch.Tensor:
+    """Sparsemax of every row of ``z`` (``(rows, width)``)."""
+    rows, width = _rows_of("z", z)
+    _check_scan(z.dtype, {"z": (z, (rows, width))})
+    y = torch.empty_like(z)
+    _alrust_rs.sparsemax_fwd_at(
+        z.dtype is torch.float64, (rows, width), (z.data_ptr(), y.data_ptr())
+    )
+    return y
+
+
+def sparsemax_backward(y: torch.Tensor, g: torch.Tensor) -> torch.Tensor:
+    """Gradient of :func:`sparsemax_forward` from its output ``y``."""
+    rows, width = _rows_of("y", y)
+    _check_scan(y.dtype, {"y": (y, (rows, width)), "g": (g, (rows, width))})
+    gz = torch.empty_like(y)
+    _alrust_rs.sparsemax_bwd_at(
+        y.dtype is torch.float64, (rows, width), (y.data_ptr(), g.data_ptr(), gz.data_ptr())
+    )
+    return gz
+
+
+def rms_norm_forward(
+    x: torch.Tensor, weight: torch.Tensor | None, eps: float
+) -> tuple[torch.Tensor, torch.Tensor]:
+    """RMSNorm of every row of ``x`` (``(rows, width)``); returns ``(y, 1 / rms)``."""
+    rows, width = _rows_of("x", x)
+    named: dict[str, tuple[torch.Tensor, tuple[int, ...]]] = {"x": (x, (rows, width))}
+    if weight is not None:
+        named["weight"] = (weight, (width,))
+    _check_scan(x.dtype, named)
+    y, r = torch.empty_like(x), x.new_empty((rows,))
+    _alrust_rs.rms_norm_fwd_at(
+        x.dtype is torch.float64,
+        (rows, width),
+        float(eps),
+        weight is not None,
+        (x.data_ptr(), _addr(weight), y.data_ptr(), r.data_ptr()),
+    )
+    return y, r
+
+
+def rms_norm_backward(
+    x: torch.Tensor, weight: torch.Tensor | None, r: torch.Tensor, g: torch.Tensor
+) -> tuple[torch.Tensor, torch.Tensor | None]:
+    """Gradients of :func:`rms_norm_forward`: ``(dx, dweight)``, ``dweight`` None without weight."""
+    rows, width = _rows_of("x", x)
+    named: dict[str, tuple[torch.Tensor, tuple[int, ...]]] = {
+        "x": (x, (rows, width)),
+        "r": (r, (rows,)),
+        "g": (g, (rows, width)),
+    }
+    if weight is not None:
+        named["weight"] = (weight, (width,))
+    _check_scan(x.dtype, named)
+    gx = torch.empty_like(x)
+    gw = None if weight is None else torch.empty_like(weight)
+    _alrust_rs.rms_norm_bwd_at(
+        x.dtype is torch.float64,
+        (rows, width),
+        weight is not None,
+        (_addr(weight), x.data_ptr(), r.data_ptr(), g.data_ptr(), gx.data_ptr(), _addr(gw)),
+    )
+    return gx, gw
+
+
+# Batch B2 backfill: activations, softmax, normalizations, dropout, losses (``b2x.rs``)
+
+Named = dict[str, tuple[torch.Tensor, tuple[int, ...]]]
+
+
+def _ints(name: str, t: torch.Tensor, shape: tuple[int, ...]) -> None:
+    if type(t) not in _PLAIN or not t.is_cpu or t.dtype is not torch.int64 or not t.is_contiguous():
+        raise TypeError(f"{name}: expected a contiguous int64 CPU tensor")
+    if tuple(t.shape) != shape:
+        raise ValueError(f"{name}: expected shape {shape}, got {tuple(t.shape)}")
+
+
+def _f64(t: torch.Tensor) -> bool:
+    return t.dtype is torch.float64
+
+
+def unary_forward(kind: str, x: torch.Tensor, p0: float = 0.0, p1: float = 0.0) -> torch.Tensor:
+    """Element-wise activation ``kind`` of ``x`` (any shape, contiguous)."""
+    _check_scan(x.dtype, {"x": (x, tuple(x.shape))})
+    y = torch.empty_like(x)
+    _alrust_rs.unary_fwd_at(_f64(x), kind, (p0, p1), x.numel(), (x.data_ptr(), y.data_ptr()))
+    return y
+
+
+def unary_backward(
+    kind: str, x: torch.Tensor, g: torch.Tensor, p0: float = 0.0, p1: float = 0.0
+) -> torch.Tensor:
+    shape = tuple(x.shape)
+    _check_scan(x.dtype, {"x": (x, shape), "g": (g, shape)})
+    gx = torch.empty_like(x)
+    _alrust_rs.unary_bwd_at(
+        _f64(x), kind, (p0, p1), x.numel(), (x.data_ptr(), g.data_ptr(), gx.data_ptr())
+    )
+    return gx
+
+
+def prelu_forward(x: torch.Tensor, w: torch.Tensor, shape: tuple[int, int, int]) -> torch.Tensor:
+    """PReLU of ``x`` seen as ``shape = (outer, channels, inner)`` with slopes ``w``."""
+    _check_scan(x.dtype, {"x": (x, tuple(x.shape)), "w": (w, (w.numel(),))})
+    if x.numel() != shape[0] * shape[1] * shape[2]:
+        raise ValueError("x does not have the stated shape")
+    y = torch.empty_like(x)
+    _alrust_rs.prelu_fwd_at(_f64(x), shape, w.numel(), (w.data_ptr(), x.data_ptr(), y.data_ptr()))
+    return y
+
+
+def prelu_backward(
+    x: torch.Tensor, w: torch.Tensor, g: torch.Tensor, shape: tuple[int, int, int]
+) -> tuple[torch.Tensor, torch.Tensor]:
+    _check_scan(
+        x.dtype, {"x": (x, tuple(x.shape)), "g": (g, tuple(x.shape)), "w": (w, (w.numel(),))}
+    )
+    if x.numel() != shape[0] * shape[1] * shape[2]:
+        raise ValueError("x does not have the stated shape")
+    gx, gw = torch.empty_like(x), torch.empty_like(w)
+    _alrust_rs.prelu_bwd_at(
+        _f64(x),
+        shape,
+        w.numel(),
+        (w.data_ptr(), x.data_ptr(), g.data_ptr(), gx.data_ptr(), gw.data_ptr()),
+    )
+    return gx, gw
+
+
+def softmax_forward(x: torch.Tensor, log: bool, scale: float = 1.0) -> torch.Tensor:
+    """Softmax (or log-softmax) of ``scale * x`` over the rows of ``(rows, width)``."""
+    rows, width = _rows_of("x", x)
+    _check_scan(x.dtype, {"x": (x, (rows, width))})
+    y = torch.empty_like(x)
+    _alrust_rs.softmax_fwd_at(
+        _f64(x), (rows, width), log, float(scale), (x.data_ptr(), y.data_ptr())
+    )
+    return y
+
+
+def softmax_backward(
+    y: torch.Tensor, g: torch.Tensor, log: bool, scale: float = 1.0
+) -> torch.Tensor:
+    rows, width = _rows_of("y", y)
+    _check_scan(y.dtype, {"y": (y, (rows, width)), "g": (g, (rows, width))})
+    gx = torch.empty_like(y)
+    _alrust_rs.softmax_bwd_at(
+        _f64(y), (rows, width), log, float(scale), (y.data_ptr(), g.data_ptr(), gx.data_ptr())
+    )
+    return gx
+
+
+def layer_norm_forward(
+    x: torch.Tensor, w: torch.Tensor | None, b: torch.Tensor | None, eps: float
+) -> tuple[torch.Tensor, torch.Tensor, torch.Tensor]:
+    """LayerNorm over the rows of ``(rows, width)``: ``(y, mean, rstd)``."""
+    rows, width = _rows_of("x", x)
+    named: Named = {"x": (x, (rows, width))}
+    for name, p in (("weight", w), ("bias", b)):
+        if p is not None:
+            named[name] = (p, (width,))
+    _check_scan(x.dtype, named)
+    y, mean, rstd = torch.empty_like(x), x.new_empty((rows,)), x.new_empty((rows,))
+    _alrust_rs.layer_norm_fwd_at(
+        _f64(x),
+        (rows, width),
+        float(eps),
+        (w is not None, b is not None),
+        (_addr(w), _addr(b), x.data_ptr(), y.data_ptr(), mean.data_ptr(), rstd.data_ptr()),
+    )
+    return y, mean, rstd
+
+
+def layer_norm_backward(
+    x: torch.Tensor,
+    w: torch.Tensor | None,
+    mean: torch.Tensor,
+    rstd: torch.Tensor,
+    g: torch.Tensor,
+    want_w: bool,
+    want_b: bool,
+) -> tuple[torch.Tensor, torch.Tensor | None, torch.Tensor | None]:
+    rows, width = _rows_of("x", x)
+    named: Named = {
+        "x": (x, (rows, width)),
+        "g": (g, (rows, width)),
+        "mean": (mean, (rows,)),
+        "rstd": (rstd, (rows,)),
+    }
+    if w is not None:
+        named["weight"] = (w, (width,))
+    _check_scan(x.dtype, named)
+    gx = torch.empty_like(x)
+    gw = x.new_empty((width,)) if want_w else None
+    gb = x.new_empty((width,)) if want_b else None
+    _alrust_rs.layer_norm_bwd_at(
+        _f64(x),
+        (rows, width),
+        (w is not None, want_w, want_b),
+        (
+            _addr(w),
+            x.data_ptr(),
+            mean.data_ptr(),
+            rstd.data_ptr(),
+            g.data_ptr(),
+            gx.data_ptr(),
+            _addr(gw),
+            _addr(gb),
+        ),
+    )
+    return gx, gw, gb
+
+
+def _ncs(x: torch.Tensor) -> tuple[int, int, int]:
+    if x.dim() != 3:
+        raise ValueError(f"x must be (n, c, s), got {tuple(x.shape)}")
+    return int(x.shape[0]), int(x.shape[1]), int(x.shape[2])
+
+
+def group_norm_forward(
+    x: torch.Tensor, groups: int, w: torch.Tensor | None, b: torch.Tensor | None, eps: float
+) -> tuple[torch.Tensor, torch.Tensor, torch.Tensor]:
+    """GroupNorm of ``(n, c, s)``: ``(y, mean, rstd)`` with ``(n * groups,)`` statistics."""
+    n, c, s = _ncs(x)
+    named: Named = {"x": (x, (n, c, s))}
+    for name, p in (("weight", w), ("bias", b)):
+        if p is not None:
+            named[name] = (p, (c,))
+    _check_scan(x.dtype, named)
+    y, mean, rstd = torch.empty_like(x), x.new_empty((n * groups,)), x.new_empty((n * groups,))
+    _alrust_rs.group_norm_fwd_at(
+        _f64(x),
+        (n, c, s, groups),
+        float(eps),
+        (w is not None, b is not None),
+        (_addr(w), _addr(b), x.data_ptr(), y.data_ptr(), mean.data_ptr(), rstd.data_ptr()),
+    )
+    return y, mean, rstd
+
+
+def group_norm_backward(
+    x: torch.Tensor,
+    groups: int,
+    w: torch.Tensor | None,
+    mean: torch.Tensor,
+    rstd: torch.Tensor,
+    g: torch.Tensor,
+    want_w: bool,
+    want_b: bool,
+) -> tuple[torch.Tensor, torch.Tensor | None, torch.Tensor | None]:
+    n, c, s = _ncs(x)
+    named: Named = {
+        "x": (x, (n, c, s)),
+        "g": (g, (n, c, s)),
+        "mean": (mean, (n * groups,)),
+        "rstd": (rstd, (n * groups,)),
+    }
+    if w is not None:
+        named["weight"] = (w, (c,))
+    _check_scan(x.dtype, named)
+    gx = torch.empty_like(x)
+    gw = x.new_empty((c,)) if want_w else None
+    gb = x.new_empty((c,)) if want_b else None
+    _alrust_rs.group_norm_bwd_at(
+        _f64(x),
+        (n, c, s, groups),
+        (w is not None, want_w, want_b),
+        (
+            _addr(w),
+            x.data_ptr(),
+            mean.data_ptr(),
+            rstd.data_ptr(),
+            g.data_ptr(),
+            gx.data_ptr(),
+            _addr(gw),
+            _addr(gb),
+        ),
+    )
+    return gx, gw, gb
+
+
+def batch_norm_train(
+    x: torch.Tensor,
+    w: torch.Tensor | None,
+    b: torch.Tensor | None,
+    running_mean: torch.Tensor | None,
+    running_var: torch.Tensor | None,
+    eps: float,
+    momentum: float,
+) -> tuple[torch.Tensor, torch.Tensor, torch.Tensor]:
+    """BatchNorm of ``(n, c, s)`` with batch statistics; updates the running statistics in place.
+    Returns ``(y, mean, invstd)``."""
+    n, c, s = _ncs(x)
+    named: Named = {"x": (x, (n, c, s))}
+    for name, p in (
+        ("weight", w),
+        ("bias", b),
+        ("running_mean", running_mean),
+        ("running_var", running_var),
+    ):
+        if p is not None:
+            named[name] = (p, (c,))
+    _check_scan(x.dtype, named)
+    y, mean, invstd = torch.empty_like(x), x.new_empty((c,)), x.new_empty((c,))
+    _alrust_rs.batch_norm_train_at(
+        _f64(x),
+        (n, c, s),
+        (float(eps), float(momentum)),
+        (w is not None, b is not None, running_mean is not None, running_var is not None),
+        (
+            _addr(w),
+            _addr(b),
+            x.data_ptr(),
+            y.data_ptr(),
+            mean.data_ptr(),
+            invstd.data_ptr(),
+            _addr(running_mean),
+            _addr(running_var),
+        ),
+    )
+    return y, mean, invstd
+
+
+def batch_norm_eval(
+    x: torch.Tensor,
+    w: torch.Tensor | None,
+    b: torch.Tensor | None,
+    mean: torch.Tensor,
+    invstd: torch.Tensor,
+) -> torch.Tensor:
+    n, c, s = _ncs(x)
+    named: Named = {"x": (x, (n, c, s)), "mean": (mean, (c,)), "invstd": (invstd, (c,))}
+    for name, p in (("weight", w), ("bias", b)):
+        if p is not None:
+            named[name] = (p, (c,))
+    _check_scan(x.dtype, named)
+    y = torch.empty_like(x)
+    _alrust_rs.batch_norm_eval_at(
+        _f64(x),
+        (n, c, s),
+        (w is not None, b is not None),
+        (_addr(w), _addr(b), mean.data_ptr(), invstd.data_ptr(), x.data_ptr(), y.data_ptr()),
+    )
+    return y
+
+
+def batch_norm_backward(
+    x: torch.Tensor,
+    w: torch.Tensor | None,
+    mean: torch.Tensor,
+    invstd: torch.Tensor,
+    g: torch.Tensor,
+    training: bool,
+    want_w: bool,
+    want_b: bool,
+) -> tuple[torch.Tensor, torch.Tensor | None, torch.Tensor | None]:
+    n, c, s = _ncs(x)
+    named: Named = {
+        "x": (x, (n, c, s)),
+        "g": (g, (n, c, s)),
+        "mean": (mean, (c,)),
+        "invstd": (invstd, (c,)),
+    }
+    if w is not None:
+        named["weight"] = (w, (c,))
+    _check_scan(x.dtype, named)
+    gx = torch.empty_like(x)
+    gw = x.new_empty((c,)) if want_w else None
+    gb = x.new_empty((c,)) if want_b else None
+    _alrust_rs.batch_norm_bwd_at(
+        _f64(x),
+        (n, c, s),
+        training,
+        (w is not None, want_w, want_b),
+        (
+            _addr(w),
+            x.data_ptr(),
+            mean.data_ptr(),
+            invstd.data_ptr(),
+            g.data_ptr(),
+            gx.data_ptr(),
+            _addr(gw),
+            _addr(gb),
+        ),
+    )
+    return gx, gw, gb
+
+
+def lrn(
+    x: torch.Tensor, size: int, alpha: float, beta: float, k: float, g: torch.Tensor | None = None
+) -> torch.Tensor:
+    """LocalResponseNorm of ``(n, c, s)``; with ``g``, its gradient instead."""
+    n, c, s = _ncs(x)
+    named: Named = {"x": (x, (n, c, s))}
+    if g is not None:
+        named["g"] = (g, (n, c, s))
+    _check_scan(x.dtype, named)
+    out = torch.empty_like(x)
+    _alrust_rs.lrn_at(
+        _f64(x),
+        g is not None,
+        (n, c, s, size),
+        (float(alpha), float(beta), float(k)),
+        (x.data_ptr(), _addr(g), out.data_ptr()),
+    )
+    return out
+
+
+def weight_norm_forward(v: torch.Tensor, g: torch.Tensor) -> tuple[torch.Tensor, torch.Tensor]:
+    """``w = g * v / ||v||`` per row of ``(rows, cols)``: ``(w, norms)``."""
+    rows, cols = _rows_of("v", v)
+    _check_scan(v.dtype, {"v": (v, (rows, cols)), "g": (g, (rows,))})
+    w, norms = torch.empty_like(v), v.new_empty((rows,))
+    _alrust_rs.weight_norm_fwd_at(
+        _f64(v), (rows, cols), (v.data_ptr(), g.data_ptr(), w.data_ptr(), norms.data_ptr())
+    )
+    return w, norms
+
+
+def weight_norm_backward(
+    v: torch.Tensor, g: torch.Tensor, norms: torch.Tensor, gw: torch.Tensor
+) -> tuple[torch.Tensor, torch.Tensor]:
+    rows, cols = _rows_of("v", v)
+    _check_scan(
+        v.dtype,
+        {
+            "v": (v, (rows, cols)),
+            "g": (g, (rows,)),
+            "norms": (norms, (rows,)),
+            "gw": (gw, (rows, cols)),
+        },
+    )
+    gv, gg = torch.empty_like(v), v.new_empty((rows,))
+    _alrust_rs.weight_norm_bwd_at(
+        _f64(v),
+        (rows, cols),
+        (v.data_ptr(), g.data_ptr(), norms.data_ptr(), gw.data_ptr(), gv.data_ptr(), gg.data_ptr()),
+    )
+    return gv, gg
+
+
+def spectral_norm_forward(
+    w: torch.Tensor, u: torch.Tensor, v: torch.Tensor, iters: int, eps: float
+) -> tuple[torch.Tensor, float]:
+    """``W / sigma`` of a ``(rows, cols)`` weight; ``u`` and ``v`` are updated in place."""
+    rows, cols = _rows_of("w", w)
+    _check_scan(w.dtype, {"w": (w, (rows, cols)), "u": (u, (rows,)), "v": (v, (cols,))})
+    out = torch.empty_like(w)
+    sigma = _alrust_rs.spectral_norm_fwd_at(
+        _f64(w),
+        (rows, cols),
+        int(iters),
+        float(eps),
+        (w.data_ptr(), u.data_ptr(), v.data_ptr(), out.data_ptr()),
+    )
+    return out, float(sigma)
+
+
+def spectral_norm_backward(
+    w: torch.Tensor, u: torch.Tensor, v: torch.Tensor, sigma: float, g: torch.Tensor
+) -> torch.Tensor:
+    rows, cols = _rows_of("w", w)
+    _check_scan(
+        w.dtype,
+        {"w": (w, (rows, cols)), "u": (u, (rows,)), "v": (v, (cols,)), "g": (g, (rows, cols))},
+    )
+    gw = torch.empty_like(w)
+    _alrust_rs.spectral_norm_bwd_at(
+        _f64(w),
+        (rows, cols),
+        float(sigma),
+        (w.data_ptr(), u.data_ptr(), v.data_ptr(), g.data_ptr(), gw.data_ptr()),
+    )
+    return gw
+
+
+def dropout_forward(x: torch.Tensor, p: float, seed: int) -> tuple[torch.Tensor, torch.Tensor]:
+    """Dropout of ``x``: ``(y, mask)`` with a ``uint8`` mask."""
+    _check_scan(x.dtype, {"x": (x, tuple(x.shape))})
+    y = torch.empty_like(x)
+    mask = torch.empty(x.shape, dtype=torch.uint8)
+    _alrust_rs.dropout_fwd_at(
+        _f64(x), x.numel(), float(p), int(seed), (x.data_ptr(), y.data_ptr(), mask.data_ptr())
+    )
+    return y, mask
+
+
+def dropout_backward(mask: torch.Tensor, g: torch.Tensor, p: float) -> torch.Tensor:
+    _check_scan(g.dtype, {"g": (g, tuple(mask.shape))})
+    if mask.dtype is not torch.uint8 or not mask.is_contiguous() or not mask.is_cpu:
+        raise TypeError("mask must be a contiguous uint8 CPU tensor")
+    gx = torch.empty_like(g)
+    _alrust_rs.dropout_bwd_at(
+        _f64(g), g.numel(), float(p), (mask.data_ptr(), g.data_ptr(), gx.data_ptr())
+    )
+    return gx
+
+
+def scale_rows(x: torch.Tensor, s: torch.Tensor) -> torch.Tensor:
+    """``x[row] * s[row]`` for ``x`` of ``(rows, width)``."""
+    rows, width = _rows_of("x", x)
+    _check_scan(x.dtype, {"x": (x, (rows, width)), "s": (s, (rows,))})
+    y = torch.empty_like(x)
+    _alrust_rs.scale_rows_at(_f64(x), (rows, width), (s.data_ptr(), x.data_ptr(), y.data_ptr()))
+    return y
+
+
+def point_loss_forward(
+    kind: str,
+    a: torch.Tensor,
+    b: torch.Tensor,
+    c: torch.Tensor | None,
+    p0: float,
+    p1: float,
+    divisor: float,
+) -> float:
+    """Sum of the point-wise loss ``kind`` over the elements, over ``divisor``."""
+    shape = tuple(a.shape)
+    named: Named = {"a": (a, shape), "b": (b, shape)}
+    if c is not None:
+        named["c"] = (c, shape)
+    _check_scan(a.dtype, named)
+    return float(
+        _alrust_rs.point_loss_fwd_at(
+            _f64(a),
+            kind,
+            (float(p0), float(p1)),
+            a.numel(),
+            float(divisor),
+            (a.data_ptr(), b.data_ptr(), _addr(c)),
+        )
+    )
+
+
+def point_loss_backward(
+    kind: str,
+    a: torch.Tensor,
+    b: torch.Tensor,
+    c: torch.Tensor | None,
+    p0: float,
+    p1: float,
+    scale: float,
+    want: tuple[bool, bool, bool],
+) -> tuple[torch.Tensor | None, torch.Tensor | None, torch.Tensor | None]:
+    shape = tuple(a.shape)
+    named: Named = {"a": (a, shape), "b": (b, shape)}
+    if c is not None:
+        named["c"] = (c, shape)
+    _check_scan(a.dtype, named)
+    ga, gb, gc = (torch.empty_like(a) if w else None for w in want)
+    _alrust_rs.point_loss_bwd_at(
+        _f64(a),
+        kind,
+        (float(p0), float(p1)),
+        a.numel(),
+        float(scale),
+        (a.data_ptr(), b.data_ptr(), _addr(c), _addr(ga), _addr(gb), _addr(gc)),
+    )
+    return ga, gb, gc
+
+
+def class_loss_forward(
+    kind: str, x: torch.Tensor, t: torch.Tensor, p0: float, p1: float, divisor: float
+) -> float:
+    rows, width = _rows_of("x", x)
+    _check_scan(x.dtype, {"x": (x, (rows, width))})
+    _ints("target", t, (rows,))
+    return float(
+        _alrust_rs.class_loss_fwd_at(
+            _f64(x),
+            kind,
+            (float(p0), float(p1)),
+            (rows, width),
+            float(divisor),
+            (x.data_ptr(), t.data_ptr()),
+        )
+    )
+
+
+def class_loss_backward(
+    kind: str, x: torch.Tensor, t: torch.Tensor, p0: float, p1: float, scale: float
+) -> torch.Tensor:
+    rows, width = _rows_of("x", x)
+    _check_scan(x.dtype, {"x": (x, (rows, width))})
+    _ints("target", t, (rows,))
+    gx = torch.empty_like(x)
+    _alrust_rs.class_loss_bwd_at(
+        _f64(x),
+        kind,
+        (float(p0), float(p1)),
+        (rows, width),
+        float(scale),
+        (x.data_ptr(), t.data_ptr(), gx.data_ptr()),
+    )
+    return gx
+
+
+def tversky(
+    p: torch.Tensor,
+    t: torch.Tensor,
+    alpha: float,
+    beta: float,
+    eps: float,
+    g: torch.Tensor | None = None,
+) -> torch.Tensor:
+    """Tversky loss of each row of ``(rows, width)``; with per-row ``g``, its gradient in ``p``."""
+    rows, width = _rows_of("p", p)
+    named: Named = {"p": (p, (rows, width)), "t": (t, (rows, width))}
+    if g is not None:
+        named["g"] = (g, (rows,))
+    _check_scan(p.dtype, named)
+    out = torch.empty_like(p) if g is not None else p.new_empty((rows,))
+    _alrust_rs.tversky_at(
+        _f64(p),
+        g is not None,
+        (rows, width),
+        (float(alpha), float(beta), float(eps)),
+        (p.data_ptr(), t.data_ptr(), _addr(g), out.data_ptr()),
+    )
+    return out
+
+
+def cosine_embedding(
+    x1: torch.Tensor,
+    x2: torch.Tensor,
+    y: torch.Tensor,
+    margin: float,
+    g: torch.Tensor | None = None,
+) -> tuple[torch.Tensor, torch.Tensor | None]:
+    """Per-row cosine embedding loss, or with ``g`` the gradients ``(g1, g2)``."""
+    rows, width = _rows_of("x1", x1)
+    named: Named = {"x1": (x1, (rows, width)), "x2": (x2, (rows, width)), "y": (y, (rows,))}
+    if g is not None:
+        named["g"] = (g, (rows,))
+    _check_scan(x1.dtype, named)
+    if g is None:
+        out = x1.new_empty((rows,))
+        _alrust_rs.cosine_embedding_at(
+            _f64(x1),
+            False,
+            (rows, width),
+            float(margin),
+            (x1.data_ptr(), x2.data_ptr(), y.data_ptr(), 0, out.data_ptr(), 0),
+        )
+        return out, None
+    g1, g2 = torch.empty_like(x1), torch.empty_like(x2)
+    _alrust_rs.cosine_embedding_at(
+        _f64(x1),
+        True,
+        (rows, width),
+        float(margin),
+        (x1.data_ptr(), x2.data_ptr(), y.data_ptr(), g.data_ptr(), g1.data_ptr(), g2.data_ptr()),
+    )
+    return g1, g2
+
+
+def triplet(
+    a: torch.Tensor,
+    p: torch.Tensor,
+    n: torch.Tensor,
+    margin: float,
+    eps: float,
+    swap: bool,
+    g: torch.Tensor | None = None,
+) -> tuple[torch.Tensor, ...]:
+    """Per-row triplet loss, or with ``g`` the gradients ``(ga, gp, gn)``."""
+    rows, width = _rows_of("anchor", a)
+    named: Named = {"a": (a, (rows, width)), "p": (p, (rows, width)), "n": (n, (rows, width))}
+    if g is not None:
+        named["g"] = (g, (rows,))
+    _check_scan(a.dtype, named)
+    if g is None:
+        out = a.new_empty((rows,))
+        _alrust_rs.triplet_at(
+            _f64(a),
+            False,
+            (rows, width),
+            (float(margin), float(eps), bool(swap)),
+            (a.data_ptr(), p.data_ptr(), n.data_ptr(), 0, out.data_ptr(), 0, 0),
+        )
+        return (out,)
+    ga, gp, gn = torch.empty_like(a), torch.empty_like(p), torch.empty_like(n)
+    _alrust_rs.triplet_at(
+        _f64(a),
+        True,
+        (rows, width),
+        (float(margin), float(eps), bool(swap)),
+        (
+            a.data_ptr(),
+            p.data_ptr(),
+            n.data_ptr(),
+            g.data_ptr(),
+            ga.data_ptr(),
+            gp.data_ptr(),
+            gn.data_ptr(),
+        ),
+    )
+    return ga, gp, gn
+
+
+def vicreg(
+    za: torch.Tensor,
+    zb: torch.Tensor,
+    coeffs: tuple[float, float, float, float, float],
+    want_grad: bool,
+) -> tuple[float, torch.Tensor | None, torch.Tensor | None]:
+    n, d = _rows_of("za", za)
+    _check_scan(za.dtype, {"za": (za, (n, d)), "zb": (zb, (n, d))})
+    ga = torch.empty_like(za) if want_grad else None
+    gb = torch.empty_like(zb) if want_grad else None
+    loss = _alrust_rs.vicreg_at(
+        _f64(za),
+        (n, d),
+        tuple(float(c) for c in coeffs),
+        want_grad,
+        (za.data_ptr(), zb.data_ptr(), _addr(ga), _addr(gb)),
+    )
+    return float(loss), ga, gb
+
+
+def barlow_twins(
+    za: torch.Tensor, zb: torch.Tensor, lambd: float, eps: float, want_grad: bool
+) -> tuple[float, torch.Tensor | None, torch.Tensor | None]:
+    n, d = _rows_of("za", za)
+    _check_scan(za.dtype, {"za": (za, (n, d)), "zb": (zb, (n, d))})
+    ga = torch.empty_like(za) if want_grad else None
+    gb = torch.empty_like(zb) if want_grad else None
+    loss = _alrust_rs.barlow_twins_at(
+        _f64(za),
+        (n, d),
+        (float(lambd), float(eps)),
+        want_grad,
+        (za.data_ptr(), zb.data_ptr(), _addr(ga), _addr(gb)),
+    )
+    return float(loss), ga, gb
+
+
+def dino(
+    s: torch.Tensor,
+    t: torch.Tensor,
+    center: torch.Tensor,
+    student_temp: float,
+    teacher_temp: float,
+    want_grad: bool,
+) -> tuple[float, torch.Tensor | None]:
+    if s.dim() != 3 or t.dim() != 3:
+        raise ValueError("student and teacher must be (views, n, k)")
+    vs, n, k = (int(v) for v in s.shape)
+    vt = int(t.shape[0])
+    _check_scan(s.dtype, {"s": (s, (vs, n, k)), "t": (t, (vt, n, k)), "center": (center, (k,))})
+    gs = torch.empty_like(s) if want_grad else None
+    loss = _alrust_rs.dino_at(
+        _f64(s),
+        (vs, vt, n, k),
+        (float(student_temp), float(teacher_temp)),
+        want_grad,
+        (s.data_ptr(), t.data_ptr(), center.data_ptr(), _addr(gs)),
+    )
+    return float(loss), gs
+
+
+def ctc(
+    log_probs: torch.Tensor,
+    targets: torch.Tensor,
+    input_lengths: torch.Tensor,
+    target_lengths: torch.Tensor,
+    blank: int,
+    zero_infinity: bool,
+    weights: torch.Tensor | None,
+) -> tuple[torch.Tensor, torch.Tensor | None]:
+    """Per-sample CTC negative log likelihood (``float64``) and, with ``weights`` (``float64``,
+    one per sample), the gradient of their weighted sum with respect to ``log_probs``."""
+    if log_probs.dim() != 3:
+        raise ValueError("log_probs must be (T, N, C)")
+    t, n, c = (int(v) for v in log_probs.shape)
+    _check_scan(log_probs.dtype, {"log_probs": (log_probs, (t, n, c))})
+    _ints("targets", targets, (targets.numel(),))
+    _ints("input_lengths", input_lengths, (n,))
+    _ints("target_lengths", target_lengths, (n,))
+    nll = torch.empty(n, dtype=torch.float64)
+    grad = None
+    if weights is not None:
+        if (
+            weights.dtype is not torch.float64
+            or tuple(weights.shape) != (n,)
+            or not direct(weights)
+        ):
+            raise TypeError("weights must be a float64 CPU tensor of one value per sample")
+        grad = torch.empty_like(log_probs)
+    _alrust_rs.ctc_at(
+        _f64(log_probs),
+        (t, n, c, int(blank)),
+        targets.numel(),
+        bool(zero_infinity),
+        weights is not None,
+        (
+            log_probs.data_ptr(),
+            targets.data_ptr(),
+            input_lengths.data_ptr(),
+            target_lengths.data_ptr(),
+            nll.data_ptr(),
+            _addr(weights),
+            _addr(grad),
+        ),
+    )
+    return nll, grad

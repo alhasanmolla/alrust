@@ -14,6 +14,8 @@ one of those dishes is ordered, the helper makes it. Everything else still goes 
 | An LSTM that answers one request at a time | Uses several cores for a single sequence | [Replace nn.LSTM](3-replace-nn-lstm.md) |
 | Picking neighbors in a big graph | Does all hops in one call | [Graphs](5-graphs.md) |
 | Trying minGRU, SRU, QRNN, LRU and other new recurrent layers | Has them, with the time loop in one call | [New recurrent layers](9-new-layers.md) |
+| SwiGLU, GeGLU, ReGLU, sparsemax or RMSNorm | Has them as functions and modules; Rust only after its speed test | [Gated units, sparsemax, RMSNorm](10-gated-units-and-sparsemax.md) |
+| Any other activation, normalization, dropout variant or loss | Has them with PyTorch's arguments; Rust only after its speed test | [Activations, norms, losses](11-activations-norms-losses.md) |
 
 ## What it does not do
 
@@ -31,5 +33,7 @@ to PyTorch. Your results stay the same. See [When not to use it](7-problems.md#w
 7. [Problems and questions](7-problems.md)
 8. [For research groups](8-research.md)
 9. [New recurrent layers](9-new-layers.md)
+10. [Gated units, sparsemax, RMSNorm](10-gated-units-and-sparsemax.md)
+11. [Activations, norms, losses](11-activations-norms-losses.md)
 
 Every example was run, and its printed result was compared with the one on the page.

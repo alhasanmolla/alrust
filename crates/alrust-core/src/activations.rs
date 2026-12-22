@@ -826,7 +826,7 @@ pub(crate) fn fused_bias_tanh<T: KernelFloat>(y: &mut [T], hh: &[T], bias: &[T])
 }
 
 #[inline]
-fn forward_chunk<T: KernelFloat>(kind: ActivationKind, input: &[T], output: &mut [T]) {
+pub(crate) fn forward_chunk<T: KernelFloat>(kind: ActivationKind, input: &[T], output: &mut [T]) {
     #[cfg(all(feature = "simd", target_arch = "x86_64"))]
     {
         if std::any::TypeId::of::<T>() == std::any::TypeId::of::<f32>()
@@ -853,7 +853,7 @@ fn forward_chunk<T: KernelFloat>(kind: ActivationKind, input: &[T], output: &mut
 }
 
 #[inline]
-fn backward_chunk<T: KernelFloat>(
+pub(crate) fn backward_chunk<T: KernelFloat>(
     kind: ActivationKind,
     input: &[T],
     grad_out: &[T],

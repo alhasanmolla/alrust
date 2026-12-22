@@ -52,8 +52,12 @@ judgement from how the operation works and from general knowledge of the named l
 | Mish, GELU, SiLU, CPU | Yes (b) | Cheaper polynomials | ATen, `torch.compile` | `VERIFIED-PASS` in the routed ranges, [R4](RESEARCH_LOG.md#r4-silu-and-large-exact-gelu-on-the-cpu) |
 | Mish, GPU | No | Memory bandwidth | `F.mish` | `ARCHITECTURALLY_BOUND` at 16M elements, `NOT_ADOPTED` below, [R1](RESEARCH_LOG.md#r1-mish-on-the-gpu) |
 | ReLU, LeakyReLU, SELU | No | One or two instructions per element: memory decides | ATen | `DELEGATE` |
-| Softmax, LogSoftmax, LayerNorm, RMSNorm, GroupNorm, InstanceNorm, BatchNorm, dropout | No | Already vectorized in one pass | ATen, oneDNN | `DELEGATE`; worth it only inside a fused kernel |
-| Cross-entropy, MSE, Huber, BCE, KL, quantile, focal, triplet, InfoNCE, IoU | No | Small share of a training step | ATen, `torch.compile` | `DELEGATE` |
+| GLU, SwiGLU, GeGLU, ReGLU (batch B2) | Yes (b) | Split, activate and multiply in one pass; PyTorch writes `act(b)` first, then multiplies | PyTorch eager, `torch.compile` | Built and tested; `UNVERIFIED` until the B2 gate runs. PyTorch meanwhile |
+| Sparsemax (batch B2) | Yes (b) | PyTorch has none; the sort-based form takes several passes | Sort-based PyTorch, `torch.compile` | Built and tested; `UNVERIFIED` until the B2 gate runs. PyTorch meanwhile |
+| The rest of section 2.13: 13 element-wise activations and PReLU, softmax, log-softmax, Gumbel-softmax, LayerNorm, BatchNorm, GroupNorm, InstanceNorm, LocalResponseNorm, WeightNorm, SpectralNorm, dropout, DropPath, stochastic depth, 26 losses (B2 backfill) | Yes (b) | One pass for the loss and one for its gradient where PyTorch chains several operations; the probe found room for every item (BENCHMARKS.md, "B2 backfill") | PyTorch eager, `torch.compile` | Built and tested; `UNVERIFIED` until the backfill gate runs on the reference machine (`bench_b2x.py`). PyTorch meanwhile. GPU: no CUDA kernel before `probe_b2x_gpu.py` runs on the RTX 3060 |
+| RMSNorm (batch B2) | Yes (b) | PyTorch's CPU `rms_norm` is several operations; one pass per row instead | `F.rms_norm`, `torch.compile` | Built and tested; `UNVERIFIED` until the B2 gate runs. PyTorch meanwhile |
+| Cross-entropy | Yes (b) | Loss without writing the log-softmax of all classes first | `F.cross_entropy`, `torch.compile` | Built in the B2 backfill (with label smoothing, focal, NLL and multi-class margin); `UNVERIFIED` until its gate runs |
+| MSE, Huber, BCE, KL, quantile, focal, triplet, InfoNCE, IoU | No | Small share of a training step | ATen, `torch.compile` | `DELEGATE` |
 | CTC | (a) | Variable-length dynamic programming | `F.ctc_loss`, which is native already | `UNVERIFIED`, low |
 
 ## Graphs and sparse data

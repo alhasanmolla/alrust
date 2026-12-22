@@ -242,3 +242,136 @@ rows (at most 128 steps) in PyTorch until they are compared with the compiled lo
 **Run time.** The gate took 457 minutes, not the 1 to 2 hours estimated beforehand. The PyTorch loop's training call at
 `T=512, B=64, H=256` alone takes 2 to 7 seconds, and each contender gets 5 warm-up calls, a calibration call and 50 timed
 runs per row.
+
+## R8. Batch B2: activations, norms and losses
+
+Development server (2 cores, AVX-512, PyTorch 2.16), 2026-12-22, `UNVERIFIED (server)`. Nothing here is the gate.
+
+**Choosing what to build.** A headroom probe (`probe_b2_headroom.py`, BENCHMARKS.md, B2) compares the best PyTorch time
+with an estimated floor. The first two versions of the floor were wrong: timing `x.clone()` charged page faults for a
+fresh 128 MB buffer (the floor came out above PyTorch), and timing a copy into an existing buffer left out the cost of
+allocating the result, which both PyTorch and Rust pay (the floor came out far below). The version used writes every
+output into fresh memory and reads every input once; it was still off by up to about 30 % and ignores arithmetic. With
+that caveat: Sparsemax had 10x to 351x headroom over the sort-based PyTorch form; PyTorch's CPU `rms_norm` turned out to
+be several separate operations (eager 2.7x slower than `torch.compile` at 4096 x 4096); cross-entropy had 3.8x to 4.8x
+over `torch.compile` at 4096 x 1024 but none at 1 row; LayerNorm, GroupNorm and softmax have native one-pass kernels.
+
+**A convention bug caught by the tests.** `F.glu` applies the sigmoid to the second half (`a * sigmoid(b)`). The first
+kernel applied it to the first half, and so did the first test reference; only the comparison with `F.glu` itself
+caught it. All four gated units now put the activation on the second half.
+
+**Why the first trial lost.** The first server trial (eager baseline only) had the gated units and RMSNorm losing most
+rows. Measured separately:
+
+| Cost | Before | After |
+| :--- | :--- | :--- |
+| RMSNorm forward, 16 x 4096, one thread, in Rust | 1.84 ns per value | 0.43 ns per value |
+| ReGLU at 16 x 4096, bare Rust call from Python | 27.2 us through the thread pool | 8.8 us on the calling thread |
+| GLU at 1 x 256, whole Python function | 9.7 us (kernel 0.6 us) | 6.0 us (PyTorch's `F.glu`: 2.3 us) |
+
+RMSNorm's sums indexed a closure, so bounds checks kept them scalar; fixed eight-wide chunks vectorize. With a thread
+threshold of 2^16 values, calls whose work takes about 12 us on one thread went through the thread pool, which cost
+more than it saved; the threshold is now 2^18 values. The wrapper's remaining fixed cost is routing, allocation and
+reshaping. PyTorch's `F.glu` costs 2.3 us in all at that size, so the smallest rows stay with PyTorch whatever the
+kernel does.
+
+**Second trial, eager baseline only** (BENCHMARKS.md, B2): Sparsemax 21 `HERO` of 24; RMSNorm 8 `HERO` and 4 `ADOPT`;
+GeGLU 6 `HERO`; ReGLU 4; SwiGLU 2; GLU none. The sigmoid GLU competes with `F.glu`, a native fused kernel, and its Rust
+loop costs about 1.1 to 1.4 ns per value on this server against 0.6 ns for PyTorch's sigmoid. Wins are at 4096 rows,
+where the result is too big for the cache. The gate adds `torch.compile`, which fuses `a * act(b)` as well, so the gated
+units may lose most of these rows on the reference machine.
+
+## R9. B2 backfill: the rest of section 2.13
+
+Development server (2 cores, AVX-512, PyTorch 2.16), 2026-12-22, `UNVERIFIED (server)`. Nothing here is the gate.
+
+**Why every item was built.** The owner's enforcement rules of 2026-12-22 ask for an API, a stub and a parity test for every
+item, a kernel wherever the probe shows room, and no `DELEGATE` without a prototype or proof. The probe
+(`probe_b2_backfill.py`, eager baseline, 612 rows) put all 51 probed items above the build rule (BENCHMARKS.md, "B2
+backfill"). Its floor counts memory traffic and alrust's call cost but no arithmetic, so it overstates the room of
+items heavy in `exp`, `log` and `pow`: it can send an item to `BUILD` wrongly, never to `DELEGATE` wrongly.
+
+**Matching PyTorch to the last bit.** The parity tests run in float64 at a relative tolerance of 1e-9, which found three
+places where PyTorch's formula is not the textbook one:
+
+- Hardsigmoid's gradient multiplies by the `float` constant 1/6 (relative error 3e-8 in float64).
+- CELU's gradient uses `1 / alpha` with alpha rounded to `float` (`derivatives.yaml`), while its forward pass does not.
+- The spectral-norm parametrization computes `u = normalize(W v)` before `v = normalize(W^T u)`, the opposite of the
+  older hook-based `spectral_norm`, and treats both as constants for the gradient.
+
+The kernels now do the same. CTC's gradient, in PyTorch and here, is taken with respect to the logits behind
+`log_softmax` (it sums to zero over classes); finite differences agree only through `log_softmax`, which is how the
+tests check it, and the Rust tests also check the loss against a brute-force sum over every alignment.
+
+**Server trial** (`bench_b2x.py --no-compile`, 611 of the 612 rows, eager baseline, BENCHMARKS.md): 530 rows `DELEGATE`, 63 `HERO`, 11 `ADOPT`; most
+kernels lose. The causes, from the per-row numbers:
+
+- Element-wise activations are bound by memory, and PyTorch's AVX-512 loops already run at it; alrust adds about 6 us of
+  routing and allocation per call. Small rows lose to that, large rows tie at best.
+- `tanh`, `log1p` and `ln` come from the standard library one value at a time, so Tanh, Softplus and LogSigmoid run at
+  0.01x to 0.4x. A vectorized polynomial, as `exp_fast` is for `exp`, is the fix.
+- Softmax, log-softmax, LayerNorm, BatchNorm and GroupNorm run at 0.2x to 0.5x: three passes over each row, and a single
+  thread below 2^17 values where PyTorch uses both cores.
+- The point-wise losses compute every value in `f64` with the kind chosen inside the loop, so they do not vectorize.
+- DINO's gradient runs one sample at a time on one thread.
+
+What wins already: Softsign, LocalResponseNorm, InstanceNorm at some shapes, Dropout (mask and multiplication in one
+pass), the overlap losses (Dice, Jaccard, Tversky), hinge, pinball, multi-class margin, Gaussian NLL, cosine embedding
+and a few rows of the others.
+
+**Consequence.** Running the backfill gate on the reference machine now would mostly measure these implementation
+costs, and the `DELEGATE` rows would not be the proof that the rules ask for. The next step is an optimization round on
+the causes above, then the gate.
+
+## R10. B2 backfill: the optimization round
+
+Development server (2 cores, AVX-512, PyTorch 2.16), 2026-12-23, `UNVERIFIED (server)`. Nothing here is the gate, and
+`router.B2X_CAPABILITIES` is still empty. The owner asked for this round before the gate, on the causes found in R9:
+element-wise transcendental functions and point-wise losses, softmax and the norms at mid sizes, and DINO's gradient.
+
+**What changed, by cause.**
+
+- *Transcendental functions one value at a time.* `float32` now has branch-free polynomial `ln`, `ln(1 + u)` and `tanh`
+  (relative error below 5e-7 against `f64` over 1e-30 to 1e30, checked in `b2x_tests.rs`), and one shared
+  `ln(1 + exp(-|x|))` for Softplus, LogSigmoid and BCE with logits: one `exp`, then `2 atanh(e / (2 + e))` by its series,
+  which needs one division and no range reduction because `e` is at most 1. The point-wise and class losses now compute
+  in the input's own type with the loss kind chosen outside the loop (before: every value in `f64`, kind inside the
+  loop). `float64` keeps the standard library's functions.
+- *Norms in several passes and the wrong vector width.* LayerNorm and GroupNorm read each row once for their moments:
+  sums of `x - x0` and of its square, where `x0` is the row's first value (the shift keeps the variance from cancelling
+  in `float32`), and normalise with `(x - x0) - m`. BatchNorm gets the same one-pass sums per channel; for `(N, C)` input
+  with at least 64 channels the threads now own blocks of channels, so no partial sums need merging. GroupNorm's backward
+  sums ran one value at a time and now run in 8 lanes. Disassembly showed that the compiler's own vectorization of the
+  moment sums depended on the build profile: 8 lanes in a test program, 4 lanes with shuffles in the wheel's thin-LTO
+  build. For `float32` on AVX2 these sums are now written out with AVX2 instructions; a test checks that they give the
+  same bits as the portable loop. A raw LayerNorm call of 64 x 256 went from 13.5 to 4.7 us.
+- *Softmax.* Kept as three sweeps (maximum; `exp` and sum; scale), of which only the first reads the row from memory.
+  A one-pass "online" softmax would need a second `exp` per value, and `exp` is what bounds this kernel.
+- *Threads at mid sizes.* The fixed thresholds (2^14 to 2^15 values) are replaced by a work estimate: values times a
+  rough cost per value (1 for piecewise-linear functions, 2 for the norms, 8 for `exp`, `ln` or a division), with
+  threads from 2^19 units. Handing a call to the thread pool cost 10 to 20 us in a Rust test program on this server,
+  and inside Python more: at 256 x 256 the threaded LayerNorm took 50 us, the single-threaded one 22 us.
+- *DINO one sample at a time.* Each sample's teacher and student softmaxes now run in 8 lanes, samples run in parallel
+  blocks, and the gradient is scattered back to the `(view, sample, class)` layout in parallel.
+
+**What did not work.** Splitting the cross-entropy row sums (`sum exp(x - m)` and `sum x`) into two sweeps, as for the
+norms, made the gradient slower (54 against 25 us at 64 x 256, in a Rust test program); it is back to one loop.
+
+**Results.** Raw kernels against PyTorch's operations, before and after, are in BENCHMARKS.md ("Kernel timings before
+and after the optimization round"). Tanh, Softplus, LogSigmoid, BCE with logits, BatchNorm and the cross-entropy
+gradient went from 0.01x to 0.2x of PyTorch's speed to between 0.12x and 4.5x. On this server alrust is now faster than
+PyTorch for DINO (2.6x to 4.5x), MSE (1.5x to 7x) and BCE with logits (1.5x to 4.5x) at every shape, for LogSigmoid at
+three of four, and for cross-entropy at 4096 x 4096 (2x); Softplus and BatchNorm are about even. It is still slower for
+Tanh (0.1x to 0.9x, forward and backward), softmax and LayerNorm at the mid sizes (0.5x to 0.9x) and the cross-entropy
+gradient below 4096 x 4096 (0.25x to 0.6x). PyTorch uses AVX-512 here and alrust uses AVX2, so the reference machine,
+which has AVX2 only, may show smaller gaps; that is a guess until the gate runs.
+
+**Server trial of the gate script**, through the modules and `autograd` (BENCHMARKS.md, "Trial before and after the
+optimization round"): `HERO` rows went from 63 to 115 and `ADOPT` from 11 to 14 of 612; `DELEGATE` from 530 to 474.
+The largest moves: DINO (median s 0.05 to 1.38, 9 of 12 rows `HERO` or `ADOPT`), Tanh (0.07 to 0.37), Softplus (0.11
+to 0.52), LogSigmoid (0.10 to 0.77), BatchNorm (0.13 to 0.59), cross-entropy (0.15 to 0.40), MSE (0.34 to 0.91),
+Gaussian NLL (0.86 to 2.10). In the trial the module call adds alrust's routing and allocation to each kernel, so
+small rows still lose where the raw kernel ties; that cost is not part of this round.
+
+**Left for later** (not part of the owner's list for this round): PReLU, which the trial shows at 0.05x to 0.5x;
+VICReg and Barlow Twins, whose cost is the `faer` matrix product; CTC; NLL.

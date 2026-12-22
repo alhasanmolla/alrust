@@ -322,3 +322,84 @@ check the boundaries.
   (Visual Studio Build Tools with the C++ workload on Windows), under the same tiered rule.
 - The MinLSTM region: a re-run of that row and its neighbours, new shapes, under the same rule.
 - Thread counts other than 8, AVX-512, `float64`: not measured.
+
+## Batch B2: activations, norms and losses (section 2.13)
+
+Written on 2026-12-22, before any timing of the B2 kernels (the headroom probe below measures only PyTorch).
+
+**What is built.** Of the 61 items of section 2.13, 3 were `COMPLETE` (GELU, SiLU, Mish) and stay as they are. A headroom
+probe (`python/benchmarks/probe_b2_headroom.py`) estimates, for each candidate, how far the best PyTorch version (eager or
+`torch.compile`) is above a floor that no kernel called from Python can beat: allocating and writing the outputs once,
+reading the inputs once, and alrust's own call cost. The floor is an estimate (on the server it was off by up to about
+30 %, in both directions; it counts memory traffic but not arithmetic, so it overstates the headroom of operations with
+`exp` or `sqrt`), so the probe chooses what to build; it is not a gate. Built: one fused kernel for the gated linear
+units (GLU, SwiGLU, GeGLU, ReGLU; activation on the second half, as `F.glu`); Sparsemax, which PyTorch does not have
+(headroom 10x to 351x over the sort-based form); and RMSNorm, whose CPU version in PyTorch is several separate
+operations (eager 2.7x slower than `torch.compile` at 4096 x 4096; headroom 1.2x to 3.2x even over the compiled form).
+Cross-entropy showed the largest headroom over `torch.compile` of the rest (3.8x to 4.8x at 4096 rows x 1024 classes,
+none at 1 row) and is the strongest candidate not built in B2, left for a later batch to keep B2 to the agreed size.
+LayerNorm, GroupNorm, softmax and log-softmax have native one-pass kernels; LayerNorm, for instance, is within 1.05x of
+the floor at the smallest shape and `torch.compile` does not beat its eager kernel. Everything else in 2.13 is delegated
+to PyTorch with its reason in AUDIT_MATRIX.md and the probe's numbers in BENCHMARKS.md.
+
+**Gate rule** (`python/benchmarks/bench_b2.py`), fixed now:
+
+1. Operations: GLU, SwiGLU, GeGLU (exact GELU), ReGLU, Sparsemax, RMSNorm (with a weight); `float32`. The tanh form of
+   GeGLU shares the kernel but is not gated, so it stays in PyTorch; so does RMSNorm without a weight.
+2. Rows: for the gated linear units and RMSNorm, rows in {1, 16, 256, 4096} x (output) width in {256, 1024, 4096}; for
+   Sparsemax, rows in {1, 64, 1024, 8192} x width in {16, 128, 1024}. Inference (`torch.no_grad`) and training (forward
+   and backward; the RMSNorm weight is a learnable parameter): 24 rows per operation, 144 in all.
+3. Baseline: the faster of PyTorch eager (`F.glu`, `a * act(b)` with `torch.chunk`, the sort-based sparsemax, or
+   `F.rms_norm`) and `torch.compile` of it, for every row, separately at p50 and p95. A row whose `torch.compile` failed is `INCOMPLETE`
+   and is not a pass. (B1 lost 168 rows to a missing compiler; this makes the rule say so in advance.)
+4. Tiers and method as in "Batch B1, tiered gate": 50 runs per contender, s = min(p50, p95 speedup), one-sided bootstrap
+   significance, `HERO` / `ADOPT` / `CANDIDATE_LOW_MARGIN` / `DELEGATE`. Before timing: `gradcheck` in `float64` through
+   Rust, and Rust against PyTorch in `float32` (output and gradient, relative difference at most 1e-4). A failed check
+   makes every row of that operation `DELEGATE`.
+5. Routing: `router.B2_CAPABILITIES` stays empty, and every B2 operation runs PyTorch, until the gate has run on the
+   reference machine. The routing rule is then written here before it ships; Rust may only take `HERO` or `ADOPT` rows.
+
+## B2 backfill, build rule (fixed 2026-12-22, before the probe first ran)
+
+The owner's enforcement rules of 2026-12-22 make every item of section 2.13 a deliverable: a callable
+API, a stub and a parity test for each, and a kernel of alrust's own wherever there is room for one.
+Whether there is room is decided by `python/benchmarks/probe_b2_backfill.py`, on six shapes per
+item (rows 1, 256 and 4096; width 256 and 4096), in inference and training:
+
+* `BUILD`: headroom (best of PyTorch eager and `torch.compile`, over the floor) of 1.30 or more on
+  at least two shapes of one mode. The floor is optimistic (no kernel reaches it), so a smaller
+  headroom would need a kernel within 12 % of the floor to reach the 1.15x of `ADOPT`.
+* `DELEGATE (proof)`: headroom below 1.15 on every shape in both modes. No kernel can be 1.15x
+  faster than PyTorch there, so the item runs PyTorch's operation behind alrust's API.
+* `BELOW BUILD RULE`: anything else. No kernel; the shapes with some headroom are listed in
+  BENCHMARKS.md, and the item counts as `DELEGATE` only once the probe on the Ryzen agrees.
+
+The tiered gate (HERO 1.30x, ADOPT 1.15x, CANDIDATE_LOW_MARGIN 1.02x, DELEGATE below) then
+decides, on the Ryzen, whether a kernel that was built is used. The same thresholds hold for GPU
+kernels; GPU timings come from the RTX 3060 only.
+
+Outcome (probe on the development server, eager baseline only, BENCHMARKS.md "B2 backfill
+headroom"): all 51 probed items are `BUILD`; none is `DELEGATE (proof)`. The floor leaves out
+arithmetic, so for items heavy in `exp` or `log` the room shown is larger than any kernel can use;
+the rule errs towards building, never towards delegating. A kernel was written for every item,
+which the owner's rule 2 also asks for before any item is called `DELEGATE`.
+
+## B2 backfill, gate (fixed 2026-12-22, before any timing of the kernels)
+
+Every item of the backfill has a Rust kernel (see the outcome of the build rule above). Whether a kernel is used is decided by
+`python/benchmarks/bench_b2x.py` on the reference machine (Ryzen 7 5800X, AVX2), with the rule of
+its docstring:
+
+1. All items of its `OPS`, `float32`; 12 rows per item: rows {1, 256, 4096} x width {256, 4096},
+   inference and training.
+2. Baseline: the faster of PyTorch's own operation (eager) and `torch.compile` of it. A row whose
+   compile failed is `INCOMPLETE`, which is not a pass.
+3. Tiered gate as in "Batch B1, tiered gate": 50 runs, s = min(p50, p95 speedup), one-sided
+   bootstrap significance; a failed gradcheck or parity check makes the whole item `DELEGATE`.
+   Dropout, DropPath and stochastic depth are checked statistically (their masks differ from
+   PyTorch's by design).
+4. Routing: `router.B2X_CAPABILITIES` stays empty until the gate has run; then a shape rule per
+   item is written here before it ships, from `HERO` and `ADOPT` rows only.
+
+GPU: no CUDA kernel is written for a backfill item before `probe_b2x_gpu.py` has run on the
+RTX 3060 and shown room under the build rule. The server that writes the code has no GPU.

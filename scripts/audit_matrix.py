@@ -637,6 +637,18 @@ T_CELLS = "`python/tests/test_cells.py`, `crates/alrust-core/tests/cells_tests.r
 B_GATED = "BENCHMARKS.md: packed and dense gates"
 B_B1 = "`bench_b1_scan.py`: tiered gate on the Ryzen, 416 `HERO` / 3 `ADOPT` / 1 `DELEGATE` (BENCHMARKS.md, B1)"
 B1_ACTION = "Rust for packed and dense >= 256 steps (AVX2, f32); shorter dense input awaits a `torch.compile` comparison"
+T_B2 = "`python/tests/test_b2.py`, `crates/alrust-core/tests/b2_tests.rs`"
+B_B2 = "`python/benchmarks/bench_b2.py`; gate not run on the reference machine"
+B2_ACTION = "B2 built; tiered gate pending on the Ryzen; runs PyTorch meanwhile"
+T_B2X = "`python/tests/test_b2_backfill.py`, `crates/alrust-core/tests/b2x_tests.rs`"
+B_B2X = (
+    "`probe_b2_backfill.py` (headroom, BENCHMARKS.md); `bench_b2x.py` gate not run on the "
+    "reference machine; `probe_b2x_gpu.py` not run on the RTX 3060"
+)
+B2X_ACTION = (
+    "B2 backfill: Rust kernel built and tested; tiered gate pending on the Ryzen, GPU probe "
+    "pending on the RTX 3060; runs PyTorch meanwhile"
+)
 
 RULES: list[tuple[str, Rule]] = [
     # ---- 2.4 recurrent: what exists ------------------------------------------------------------
@@ -802,11 +814,11 @@ RULES: list[tuple[str, Rule]] = [
         (
             r"^(SwiGLU|GeGLU|ReGLU|GLU)$",
             "b",
-            "MISSING",
-            "—",
-            "—",
-            "—",
-            "DELEGATE → `F.glu` / `F.silu(a) * b`; a fused split-activate-multiply kernel is a B2 candidate that must beat `torch.compile`",
+            "PARTIAL",
+            "`python/alrust/glu.py`, `crates/alrust-core/src/glu.rs`",
+            T_B2,
+            B_B2,
+            B2_ACTION,
         ),
     ),
     (
@@ -814,84 +826,64 @@ RULES: list[tuple[str, Rule]] = [
         (
             r"^Sparsemax$",
             "b",
-            "MISSING",
-            "—",
-            "—",
-            "—",
-            "B2 candidate, low: sort-based, no PyTorch kernel",
-        ),
-    ),
-    ("2.13", (r"^Gumbel-Softmax$", "—", "MISSING", "—", "—", "—", "DELEGATE → `F.gumbel_softmax`")),
-    (
-        "2.13",
-        (
-            r"^(RMSNorm|LayerNorm|BatchNorm|GroupNorm|InstanceNorm|LocalResponseNorm|Dropout)",
-            "—",
-            "MISSING",
-            "—",
-            "—",
-            "—",
-            "DELEGATE → `torch.nn` (one vectorized pass already; ROADMAP)",
+            "PARTIAL",
+            "`python/alrust/sparsemax.py`, `crates/alrust-core/src/sparsemax.rs`",
+            T_B2,
+            B_B2,
+            B2_ACTION,
         ),
     ),
     (
         "2.13",
         (
-            r"^(WeightNorm|SpectralNorm)$",
-            "—",
-            "MISSING",
-            "—",
-            "—",
-            "—",
-            "DELEGATE → `torch.nn.utils.parametrizations`",
+            r"^RMSNorm$",
+            "b",
+            "PARTIAL",
+            "`python/alrust/rms_norm.py`, `crates/alrust-core/src/rms_norm.rs`",
+            T_B2,
+            B_B2,
+            B2_ACTION,
         ),
     ),
     (
         "2.13",
         (
-            r"^(DropPath|Stochastic Depth)$",
-            "—",
-            "MISSING",
-            "—",
-            "—",
-            "—",
-            "DELEGATE → `torchvision.ops.stochastic_depth`",
+            r"^(ReLU|LeakyReLU|PReLU|ELU|SELU|CELU|Hardswish|Hardsigmoid|Softplus|Softsign|Tanh|"
+            r"Sigmoid|LogSigmoid|Softmax|LogSoftmax|Gumbel-Softmax)$",
+            "b",
+            "PARTIAL",
+            "`python/alrust/activation.py`, `crates/alrust-core/src/unary.rs`, "
+            "`crates/alrust-core/src/softmax.rs`",
+            T_B2X,
+            B_B2X,
+            B2X_ACTION,
         ),
     ),
     (
         "2.13",
         (
-            r"^CTC$",
-            "a",
-            "MISSING",
-            "—",
-            "—",
-            "—",
-            "DELEGATE → `F.ctc_loss` (native); ROADMAP keeps a ragged CPU version as a low candidate",
+            r"^(LayerNorm|BatchNorm|GroupNorm|InstanceNorm|WeightNorm|SpectralNorm|LocalResponseNorm"
+            r"|Dropout|DropPath|Stochastic Depth)",
+            "b",
+            "PARTIAL",
+            "`python/alrust/norm.py`, `crates/alrust-core/src/norms.rs`, "
+            "`crates/alrust-core/src/spectral.rs`, `crates/alrust-core/src/dropout.rs`",
+            T_B2X,
+            B_B2X,
+            B2X_ACTION,
         ),
     ),
     (
         "2.13",
         (
-            r"^(VICReg|Barlow|DINO)",
-            "—",
-            "MISSING",
-            "—",
-            "—",
-            "—",
-            "DELEGATE → a few PyTorch operations (means, covariances, cross-entropy)",
-        ),
-    ),
-    (
-        "2.13",
-        (
-            r"Focal",
-            "—",
-            "MISSING",
-            "—",
-            "—",
-            "—",
-            "DELEGATE → `torchvision.ops.sigmoid_focal_loss`",
+            r".",
+            "b",
+            "PARTIAL",
+            "`python/alrust/loss.py`, `crates/alrust-core/src/losses.rs`, "
+            "`crates/alrust-core/src/ssl.rs`, `crates/alrust-core/src/ctc.rs`",
+            T_B2X,
+            B_B2X,
+            B2X_ACTION,
         ),
     ),
     # ---- 2.6 graphs ----------------------------------------------------------------------------------
@@ -2020,6 +2012,11 @@ WORDS: dict[str, list[str]] = {
     "Sigmoid": ["alrustsigmoid"],
     "Kernel PCA": ["kernelpca"],
     "target network updates": ["targetnetwork"],
+    # The B2 backfill defines LayerNorm and the VICReg and DINO losses (section 2.13); the LSTM
+    # variant (2.4) and the self-supervised training methods (2.15) are other items.
+    "LayerNorm LSTM": ["layernormlstm"],
+    "VICReg": ["vicregmethod"],
+    "DINO / DINOv2 / DINOv3": ["dinomethod"],
 }
 
 

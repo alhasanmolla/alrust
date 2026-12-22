@@ -1651,6 +1651,513 @@ This trial ran before the tiered gate existed: one median per row from 9 timing 
 
 ---
 
+## B2 — gated linear units, sparsemax and RMSNorm
+
+`alrust.nn.glu`, `swiglu`, `geglu`, `reglu`, `sparsemax` and `rms_norm`, with their modules. Rule, fixed before the first
+timing: [DECISIONS.md, Batch B2](DECISIONS.md#batch-b2-activations-norms-and-losses-section-213). 144 rows against the
+faster of PyTorch eager and `torch.compile`, tiered as for B1; a row whose `torch.compile` failed is `INCOMPLETE`.
+
+**Status: `UNVERIFIED`.** The gate has not run on the reference machine. Until it has, `router.B2_CAPABILITIES` is
+empty and every B2 operation runs PyTorch.
+
+### Gate (reference machine)
+
+<!-- b2-gate:begin -->
+Not run yet. Command, from Developer PowerShell for VS 2022 (so that `torch.compile` finds its compiler):
+`python python/benchmarks/bench_b2.py --update-benchmarks`.
+<!-- b2-gate:end -->
+
+### Information only (development server)
+
+<!-- b2-trial:begin -->
+**Information only, not the gate**. **VERIFIED (local)** 2026-12-22 14:25, `python python/benchmarks/bench_b2.py --no-compile`. Linux-6.18.44-fc-v4990-x86_64-with-glibc2.39, x86_64, Python 3.13.18, PyTorch 2.16.0+cu132, 2 threads, CPU capability AVX512, 6 minutes.
+
+s = min(p50 speedup, p95 speedup) over the faster of PyTorch eager and `torch.compile`, 50 runs each. Tiers as in DECISIONS.md; `INCOMPLETE`: the `torch.compile` baseline did not run.
+
+| Operation | Checks | HERO | ADOPT | CANDIDATE_LOW_MARGIN | DELEGATE | INCOMPLETE | s |
+| :--- | :--- | :--- | :--- | :--- | :--- | :--- | :--- |
+| GLU | gradcheck ok, parity 1.0e-07 ok | 0 | 0 | 0 | 24 | 0 | 0.26x to 0.98x |
+| SwiGLU | gradcheck ok, parity 1.2e-07 ok | 2 | 1 | 1 | 20 | 0 | 0.54x to 1.59x |
+| GeGLU | gradcheck ok, parity 1.0e-07 ok | 6 | 2 | 1 | 15 | 0 | 0.61x to 2.06x |
+| ReGLU | gradcheck ok, parity 0.0e+00 ok | 4 | 1 | 0 | 19 | 0 | 0.56x to 1.88x |
+| Sparsemax | gradcheck ok, parity 2.4e-07 ok | 21 | 2 | 0 | 1 | 0 | 0.90x to 5.80x |
+| RMSNorm | gradcheck ok, parity 2.5e-07 ok | 8 | 4 | 2 | 10 | 0 | 0.62x to 3.58x |
+
+#### GLU
+
+| Rows x width | Mode | `alrust` p50 / p95 (ms) | PyTorch p50 / p95 (ms) | `torch.compile` p50 / p95 (ms) | p50 speedup (95 % bound) | p95 speedup (95 % bound) | Tier |
+| :--- | :--- | :--- | :--- | :--- | :--- | :--- | :--- |
+| 1 x 256 | inference | 0.0085 / 0.0132 | 0.0041 / 0.0071 | — | 0.48x (>= 0.42) | 0.54x (>= 0.43) | `DELEGATE` |
+| 1 x 256 | training | 0.0551 / 0.0960 | 0.0304 / 0.0417 | — | 0.55x (>= 0.48) | 0.43x (>= 0.35) | `DELEGATE` |
+| 1 x 1024 | inference | 0.0097 / 0.0132 | 0.0049 / 0.0070 | — | 0.50x (>= 0.46) | 0.53x (>= 0.48) | `DELEGATE` |
+| 1 x 1024 | training | 0.0852 / 0.1209 | 0.0354 / 0.0512 | — | 0.42x (>= 0.39) | 0.42x (>= 0.39) | `DELEGATE` |
+| 1 x 4096 | inference | 0.0171 / 0.0196 | 0.0087 / 0.0110 | — | 0.51x (>= 0.44) | 0.56x (>= 0.50) | `DELEGATE` |
+| 1 x 4096 | training | 0.0737 / 0.1205 | 0.0389 / 0.0597 | — | 0.53x (>= 0.49) | 0.50x (>= 0.35) | `DELEGATE` |
+| 16 x 256 | inference | 0.0117 / 0.0185 | 0.0067 / 0.0120 | — | 0.57x (>= 0.53) | 0.65x (>= 0.55) | `DELEGATE` |
+| 16 x 256 | training | 0.0633 / 0.0969 | 0.0376 / 0.0533 | — | 0.59x (>= 0.57) | 0.55x (>= 0.46) | `DELEGATE` |
+| 16 x 1024 | inference | 0.0230 / 0.0382 | 0.0144 / 0.0236 | — | 0.62x (>= 0.51) | 0.62x (>= 0.59) | `DELEGATE` |
+| 16 x 1024 | training | 0.1101 / 0.2209 | 0.0600 / 0.1650 | — | 0.55x (>= 0.50) | 0.75x (>= 0.55) | `DELEGATE` |
+| 16 x 4096 | inference | 0.0760 / 0.1063 | 0.0363 / 0.0425 | — | 0.48x (>= 0.40) | 0.40x (>= 0.37) | `DELEGATE` |
+| 16 x 4096 | training | 0.4094 / 0.5237 | 0.1533 / 0.2045 | — | 0.37x (>= 0.36) | 0.39x (>= 0.35) | `DELEGATE` |
+| 256 x 256 | inference | 0.0768 / 0.1095 | 0.0338 / 0.0472 | — | 0.44x (>= 0.37) | 0.43x (>= 0.37) | `DELEGATE` |
+| 256 x 256 | training | 0.3113 / 0.4869 | 0.1207 / 0.1501 | — | 0.39x (>= 0.36) | 0.31x (>= 0.27) | `DELEGATE` |
+| 256 x 1024 | inference | 0.3304 / 0.4640 | 0.1342 / 0.1743 | — | 0.41x (>= 0.36) | 0.38x (>= 0.34) | `DELEGATE` |
+| 256 x 1024 | training | 1.2702 / 1.7509 | 0.6256 / 0.8064 | — | 0.49x (>= 0.46) | 0.46x (>= 0.32) | `DELEGATE` |
+| 256 x 4096 | inference | 0.9270 / 1.3351 | 0.4830 / 0.5815 | — | 0.52x (>= 0.47) | 0.44x (>= 0.35) | `DELEGATE` |
+| 256 x 4096 | training | 3.2351 / 4.9251 | 2.0022 / 2.3946 | — | 0.62x (>= 0.57) | 0.49x (>= 0.36) | `DELEGATE` |
+| 4096 x 256 | inference | 1.7100 / 2.1948 | 0.5641 / 0.6658 | — | 0.33x (>= 0.31) | 0.30x (>= 0.27) | `DELEGATE` |
+| 4096 x 256 | training | 4.2929 / 9.6191 | 2.0309 / 2.5239 | — | 0.47x (>= 0.44) | 0.26x (>= 0.25) | `DELEGATE` |
+| 4096 x 1024 | inference | 5.0701 / 5.8594 | 3.3581 / 3.7158 | — | 0.66x (>= 0.64) | 0.63x (>= 0.52) | `DELEGATE` |
+| 4096 x 1024 | training | 15.9461 / 20.2539 | 11.4202 / 14.5224 | — | 0.72x (>= 0.66) | 0.72x (>= 0.64) | `DELEGATE` |
+| 4096 x 4096 | inference | 12.8909 / 15.4906 | 11.2825 / 14.9008 | — | 0.88x (>= 0.84) | 0.96x (>= 0.87) | `DELEGATE` |
+| 4096 x 4096 | training | 94.0771 / 116.2592 | 92.2263 / 119.0698 | — | 0.98x (>= 0.93) | 1.02x (>= 0.93) | `DELEGATE` |
+
+#### SwiGLU
+
+| Rows x width | Mode | `alrust` p50 / p95 (ms) | PyTorch p50 / p95 (ms) | `torch.compile` p50 / p95 (ms) | p50 speedup (95 % bound) | p95 speedup (95 % bound) | Tier |
+| :--- | :--- | :--- | :--- | :--- | :--- | :--- | :--- |
+| 1 x 256 | inference | 0.0075 / 0.0105 | 0.0071 / 0.0118 | — | 0.95x (>= 0.90) | 1.12x (>= 0.98) | `DELEGATE` |
+| 1 x 256 | training | 0.0588 / 0.0832 | 0.0458 / 0.0735 | — | 0.78x (>= 0.69) | 0.88x (>= 0.73) | `DELEGATE` |
+| 1 x 1024 | inference | 0.0094 / 0.0140 | 0.0080 / 0.0120 | — | 0.86x (>= 0.82) | 0.86x (>= 0.76) | `DELEGATE` |
+| 1 x 1024 | training | 0.0560 / 0.0835 | 0.0489 / 0.0757 | — | 0.87x (>= 0.83) | 0.91x (>= 0.71) | `DELEGATE` |
+| 1 x 4096 | inference | 0.0118 / 0.0163 | 0.0104 / 0.0153 | — | 0.88x (>= 0.76) | 0.94x (>= 0.87) | `DELEGATE` |
+| 1 x 4096 | training | 0.0730 / 0.1280 | 0.0528 / 0.0858 | — | 0.72x (>= 0.64) | 0.67x (>= 0.53) | `DELEGATE` |
+| 16 x 256 | inference | 0.0108 / 0.0149 | 0.0109 / 0.0180 | — | 1.01x (>= 0.95) | 1.21x (>= 1.03) | `DELEGATE` |
+| 16 x 256 | training | 0.0650 / 0.1515 | 0.0553 / 0.0938 | — | 0.85x (>= 0.77) | 0.62x (>= 0.45) | `DELEGATE` |
+| 16 x 1024 | inference | 0.0166 / 0.0255 | 0.0179 / 0.0319 | — | 1.08x (>= 1.04) | 1.25x (>= 1.13) | `CANDIDATE_LOW_MARGIN` |
+| 16 x 1024 | training | 0.1226 / 0.1891 | 0.0924 / 0.1944 | — | 0.75x (>= 0.68) | 1.03x (>= 0.78) | `DELEGATE` |
+| 16 x 4096 | inference | 0.0514 / 0.0706 | 0.0475 / 0.0616 | — | 0.92x (>= 0.81) | 0.87x (>= 0.72) | `DELEGATE` |
+| 16 x 4096 | training | 0.4541 / 0.5905 | 0.3306 / 0.4242 | — | 0.73x (>= 0.63) | 0.72x (>= 0.53) | `DELEGATE` |
+| 256 x 256 | inference | 0.0477 / 0.1153 | 0.0432 / 0.0746 | — | 0.91x (>= 0.82) | 0.65x (>= 0.52) | `DELEGATE` |
+| 256 x 256 | training | 0.4778 / 0.6835 | 0.2567 / 0.4372 | — | 0.54x (>= 0.48) | 0.64x (>= 0.52) | `DELEGATE` |
+| 256 x 1024 | inference | 0.2350 / 0.4130 | 0.1827 / 0.2288 | — | 0.78x (>= 0.74) | 0.55x (>= 0.39) | `DELEGATE` |
+| 256 x 1024 | training | 1.2452 / 1.9443 | 0.9511 / 1.1160 | — | 0.76x (>= 0.74) | 0.57x (>= 0.46) | `DELEGATE` |
+| 256 x 4096 | inference | 0.8002 / 1.3192 | 0.8365 / 1.0266 | — | 1.05x (>= 0.96) | 0.78x (>= 0.71) | `DELEGATE` |
+| 256 x 4096 | training | 4.4492 / 7.4426 | 3.5296 / 4.5714 | — | 0.79x (>= 0.70) | 0.61x (>= 0.53) | `DELEGATE` |
+| 4096 x 256 | inference | 0.6764 / 1.1897 | 0.9231 / 1.2264 | — | 1.36x (>= 1.29) | 1.03x (>= 0.88) | `DELEGATE` |
+| 4096 x 256 | training | 3.7029 / 5.7673 | 3.5609 / 4.0943 | — | 0.96x (>= 0.91) | 0.71x (>= 0.60) | `DELEGATE` |
+| 4096 x 1024 | inference | 3.6695 / 4.3377 | 4.4379 / 5.2417 | — | 1.21x (>= 1.17) | 1.21x (>= 1.13) | `ADOPT` |
+| 4096 x 1024 | training | 16.1035 / 20.9926 | 18.3389 / 20.3116 | — | 1.14x (>= 1.10) | 0.97x (>= 0.88) | `DELEGATE` |
+| 4096 x 4096 | inference | 35.2582 / 43.1635 | 48.5764 / 56.3856 | — | 1.38x (>= 1.35) | 1.31x (>= 1.23) | `HERO` |
+| 4096 x 4096 | training | 115.7483 / 129.9208 | 183.6309 / 208.1669 | — | 1.59x (>= 1.55) | 1.60x (>= 1.53) | `HERO` |
+
+#### GeGLU
+
+| Rows x width | Mode | `alrust` p50 / p95 (ms) | PyTorch p50 / p95 (ms) | `torch.compile` p50 / p95 (ms) | p50 speedup (95 % bound) | p95 speedup (95 % bound) | Tier |
+| :--- | :--- | :--- | :--- | :--- | :--- | :--- | :--- |
+| 1 x 256 | inference | 0.0092 / 0.0134 | 0.0189 / 0.0320 | — | 2.06x (>= 1.83) | 2.40x (>= 1.82) | `HERO` |
+| 1 x 256 | training | 0.0679 / 0.1313 | 0.0952 / 0.2706 | — | 1.40x (>= 1.23) | 2.06x (>= 1.33) | `HERO` |
+| 1 x 1024 | inference | 0.0120 / 0.0160 | 0.0233 / 0.0344 | — | 1.94x (>= 1.64) | 2.16x (>= 1.90) | `HERO` |
+| 1 x 1024 | training | 0.0723 / 0.1453 | 0.1004 / 0.1772 | — | 1.39x (>= 1.24) | 1.22x (>= 0.85) | `DELEGATE` |
+| 1 x 4096 | inference | 0.0121 / 0.0146 | 0.0215 / 0.0332 | — | 1.78x (>= 1.71) | 2.28x (>= 1.89) | `HERO` |
+| 1 x 4096 | training | 0.0829 / 0.1482 | 0.1141 / 0.1836 | — | 1.38x (>= 1.18) | 1.24x (>= 1.03) | `ADOPT` |
+| 16 x 256 | inference | 0.0121 / 0.0160 | 0.0117 / 0.0159 | — | 0.97x (>= 0.95) | 0.99x (>= 0.90) | `DELEGATE` |
+| 16 x 256 | training | 0.0999 / 0.1397 | 0.0625 / 0.1089 | — | 0.63x (>= 0.59) | 0.78x (>= 0.62) | `DELEGATE` |
+| 16 x 1024 | inference | 0.0232 / 0.0304 | 0.0235 / 0.0342 | — | 1.01x (>= 0.95) | 1.13x (>= 1.02) | `DELEGATE` |
+| 16 x 1024 | training | 0.1144 / 0.1750 | 0.1075 / 0.1650 | — | 0.94x (>= 0.86) | 0.94x (>= 0.73) | `DELEGATE` |
+| 16 x 4096 | inference | 0.0781 / 0.1210 | 0.0663 / 0.0823 | — | 0.85x (>= 0.69) | 0.68x (>= 0.62) | `DELEGATE` |
+| 16 x 4096 | training | 0.4305 / 0.6549 | 0.3044 / 0.4004 | — | 0.71x (>= 0.66) | 0.61x (>= 0.52) | `DELEGATE` |
+| 256 x 256 | inference | 0.0877 / 0.1368 | 0.0557 / 0.0857 | — | 0.63x (>= 0.56) | 0.63x (>= 0.57) | `DELEGATE` |
+| 256 x 256 | training | 0.4846 / 0.9704 | 0.3404 / 0.7244 | — | 0.70x (>= 0.62) | 0.75x (>= 0.39) | `DELEGATE` |
+| 256 x 1024 | inference | 0.3454 / 0.6429 | 0.2768 / 0.4100 | — | 0.80x (>= 0.74) | 0.64x (>= 0.44) | `DELEGATE` |
+| 256 x 1024 | training | 1.7082 / 2.1247 | 1.2433 / 1.6374 | — | 0.73x (>= 0.67) | 0.77x (>= 0.48) | `DELEGATE` |
+| 256 x 4096 | inference | 0.9938 / 1.6402 | 1.0289 / 1.5876 | — | 1.04x (>= 0.91) | 0.97x (>= 0.70) | `DELEGATE` |
+| 256 x 4096 | training | 5.9965 / 7.4407 | 4.3462 / 5.7059 | — | 0.72x (>= 0.70) | 0.77x (>= 0.71) | `DELEGATE` |
+| 4096 x 256 | inference | 1.1877 / 1.7496 | 1.2006 / 1.7923 | — | 1.01x (>= 0.91) | 1.02x (>= 0.95) | `DELEGATE` |
+| 4096 x 256 | training | 6.2418 / 7.5447 | 4.3639 / 6.1924 | — | 0.70x (>= 0.67) | 0.82x (>= 0.66) | `DELEGATE` |
+| 4096 x 1024 | inference | 4.6526 / 5.6545 | 5.8514 / 6.6745 | — | 1.26x (>= 1.20) | 1.18x (>= 1.09) | `ADOPT` |
+| 4096 x 1024 | training | 19.5963 / 23.7175 | 22.3021 / 26.8363 | — | 1.14x (>= 1.11) | 1.13x (>= 1.03) | `CANDIDATE_LOW_MARGIN` |
+| 4096 x 4096 | inference | 39.1047 / 48.4094 | 51.3886 / 63.2940 | — | 1.31x (>= 1.26) | 1.31x (>= 1.18) | `HERO` |
+| 4096 x 4096 | training | 130.7694 / 145.8816 | 193.8935 / 211.5055 | — | 1.48x (>= 1.45) | 1.45x (>= 1.38) | `HERO` |
+
+#### ReGLU
+
+| Rows x width | Mode | `alrust` p50 / p95 (ms) | PyTorch p50 / p95 (ms) | `torch.compile` p50 / p95 (ms) | p50 speedup (95 % bound) | p95 speedup (95 % bound) | Tier |
+| :--- | :--- | :--- | :--- | :--- | :--- | :--- | :--- |
+| 1 x 256 | inference | 0.0092 / 0.0137 | 0.0082 / 0.0124 | — | 0.89x (>= 0.75) | 0.90x (>= 0.83) | `DELEGATE` |
+| 1 x 256 | training | 0.0563 / 0.1183 | 0.0451 / 0.0657 | — | 0.80x (>= 0.75) | 0.56x (>= 0.51) | `DELEGATE` |
+| 1 x 1024 | inference | 0.0082 / 0.0106 | 0.0070 / 0.0091 | — | 0.85x (>= 0.81) | 0.86x (>= 0.69) | `DELEGATE` |
+| 1 x 1024 | training | 0.0762 / 0.0997 | 0.0541 / 0.0829 | — | 0.71x (>= 0.62) | 0.83x (>= 0.63) | `DELEGATE` |
+| 1 x 4096 | inference | 0.0115 / 0.0130 | 0.0091 / 0.0128 | — | 0.79x (>= 0.71) | 0.99x (>= 0.92) | `DELEGATE` |
+| 1 x 4096 | training | 0.0775 / 0.1212 | 0.0662 / 0.1078 | — | 0.85x (>= 0.71) | 0.89x (>= 0.71) | `DELEGATE` |
+| 16 x 256 | inference | 0.0097 / 0.0128 | 0.0089 / 0.0127 | — | 0.91x (>= 0.85) | 0.99x (>= 0.86) | `DELEGATE` |
+| 16 x 256 | training | 0.0592 / 0.1143 | 0.0490 / 0.0676 | — | 0.83x (>= 0.80) | 0.59x (>= 0.39) | `DELEGATE` |
+| 16 x 1024 | inference | 0.0108 / 0.0136 | 0.0118 / 0.0141 | — | 1.09x (>= 1.05) | 1.03x (>= 0.98) | `DELEGATE` |
+| 16 x 1024 | training | 0.0680 / 0.1081 | 0.0664 / 0.1178 | — | 0.98x (>= 0.92) | 1.09x (>= 0.91) | `DELEGATE` |
+| 16 x 4096 | inference | 0.0187 / 0.0239 | 0.0251 / 0.0337 | — | 1.34x (>= 1.27) | 1.41x (>= 1.19) | `HERO` |
+| 16 x 4096 | training | 0.2559 / 0.3627 | 0.1969 / 0.3108 | — | 0.77x (>= 0.68) | 0.86x (>= 0.79) | `DELEGATE` |
+| 256 x 256 | inference | 0.0181 / 0.0254 | 0.0255 / 0.0323 | — | 1.41x (>= 1.29) | 1.27x (>= 0.86) | `DELEGATE` |
+| 256 x 256 | training | 0.2338 / 0.4292 | 0.1872 / 0.3165 | — | 0.80x (>= 0.73) | 0.74x (>= 0.51) | `DELEGATE` |
+| 256 x 1024 | inference | 0.2076 / 0.3460 | 0.1398 / 0.3066 | — | 0.67x (>= 0.61) | 0.89x (>= 0.75) | `DELEGATE` |
+| 256 x 1024 | training | 0.9183 / 1.1450 | 0.8373 / 1.0578 | — | 0.91x (>= 0.89) | 0.92x (>= 0.81) | `DELEGATE` |
+| 256 x 4096 | inference | 0.4790 / 0.8213 | 0.6417 / 0.7356 | — | 1.34x (>= 1.29) | 0.90x (>= 0.73) | `DELEGATE` |
+| 256 x 4096 | training | 3.5606 / 5.5049 | 3.3556 / 4.1998 | — | 0.94x (>= 0.88) | 0.76x (>= 0.49) | `DELEGATE` |
+| 4096 x 256 | inference | 0.4624 / 0.7979 | 0.7567 / 1.0009 | — | 1.64x (>= 1.50) | 1.25x (>= 1.06) | `ADOPT` |
+| 4096 x 256 | training | 3.4725 / 4.6028 | 3.2728 / 3.7941 | — | 0.94x (>= 0.89) | 0.82x (>= 0.73) | `DELEGATE` |
+| 4096 x 1024 | inference | 2.5669 / 3.3090 | 3.4825 / 4.3867 | — | 1.36x (>= 1.30) | 1.33x (>= 1.12) | `HERO` |
+| 4096 x 1024 | training | 14.1889 / 17.3183 | 16.2862 / 18.6357 | — | 1.15x (>= 1.11) | 1.08x (>= 0.99) | `DELEGATE` |
+| 4096 x 4096 | inference | 23.3900 / 27.8461 | 44.3618 / 51.5202 | — | 1.90x (>= 1.86) | 1.85x (>= 1.79) | `HERO` |
+| 4096 x 4096 | training | 86.5930 / 98.0506 | 163.1270 / 187.7358 | — | 1.88x (>= 1.85) | 1.91x (>= 1.74) | `HERO` |
+
+#### Sparsemax
+
+| Rows x width | Mode | `alrust` p50 / p95 (ms) | PyTorch p50 / p95 (ms) | `torch.compile` p50 / p95 (ms) | p50 speedup (95 % bound) | p95 speedup (95 % bound) | Tier |
+| :--- | :--- | :--- | :--- | :--- | :--- | :--- | :--- |
+| 1 x 16 | inference | 0.0066 / 0.0105 | 0.0398 / 0.0606 | — | 5.99x (>= 5.60) | 5.80x (>= 5.18) | `HERO` |
+| 1 x 16 | training | 0.0523 / 0.0833 | 0.1417 / 0.2739 | — | 2.71x (>= 2.44) | 3.29x (>= 2.61) | `HERO` |
+| 1 x 128 | inference | 0.0079 / 0.0094 | 0.0363 / 0.0438 | — | 4.59x (>= 4.48) | 4.68x (>= 4.23) | `HERO` |
+| 1 x 128 | training | 0.0515 / 0.0725 | 0.1463 / 0.2026 | — | 2.84x (>= 2.68) | 2.79x (>= 2.42) | `HERO` |
+| 1 x 1024 | inference | 0.0216 / 0.0275 | 0.0553 / 0.0801 | — | 2.56x (>= 2.46) | 2.91x (>= 2.66) | `HERO` |
+| 1 x 1024 | training | 0.0833 / 0.1321 | 0.2488 / 0.4006 | — | 2.98x (>= 2.52) | 3.03x (>= 2.47) | `HERO` |
+| 64 x 16 | inference | 0.0132 / 0.0168 | 0.0495 / 0.0908 | — | 3.74x (>= 3.56) | 5.40x (>= 4.10) | `HERO` |
+| 64 x 16 | training | 0.0573 / 0.0892 | 0.1758 / 0.3060 | — | 3.07x (>= 2.81) | 3.43x (>= 3.02) | `HERO` |
+| 64 x 128 | inference | 0.0992 / 0.1187 | 0.3389 / 0.4704 | — | 3.42x (>= 3.30) | 3.96x (>= 3.21) | `HERO` |
+| 64 x 128 | training | 0.1771 / 0.2553 | 0.5453 / 0.7376 | — | 3.08x (>= 2.90) | 2.89x (>= 2.34) | `HERO` |
+| 64 x 1024 | inference | 0.6719 / 0.9070 | 1.8343 / 2.0520 | — | 2.73x (>= 2.64) | 2.26x (>= 2.08) | `HERO` |
+| 64 x 1024 | training | 1.6846 / 1.9538 | 2.5347 / 2.9641 | — | 1.50x (>= 1.46) | 1.52x (>= 1.44) | `HERO` |
+| 1024 x 16 | inference | 0.1994 / 0.2979 | 0.3403 / 0.4936 | — | 1.71x (>= 1.60) | 1.66x (>= 1.35) | `HERO` |
+| 1024 x 16 | training | 0.5298 / 0.8441 | 0.7699 / 1.0667 | — | 1.45x (>= 1.27) | 1.26x (>= 1.14) | `ADOPT` |
+| 1024 x 128 | inference | 1.2592 / 1.6185 | 2.9833 / 3.5417 | — | 2.37x (>= 2.23) | 2.19x (>= 1.99) | `HERO` |
+| 1024 x 128 | training | 2.8252 / 3.3848 | 3.8867 / 4.5622 | — | 1.38x (>= 1.32) | 1.35x (>= 1.19) | `HERO` |
+| 1024 x 1024 | inference | 10.9401 / 13.6240 | 31.0209 / 33.3157 | — | 2.84x (>= 2.75) | 2.45x (>= 2.37) | `HERO` |
+| 1024 x 1024 | training | 16.7713 / 20.2365 | 38.4116 / 46.0573 | — | 2.29x (>= 2.22) | 2.28x (>= 1.98) | `HERO` |
+| 8192 x 16 | inference | 1.3561 / 1.7875 | 1.7293 / 2.6736 | — | 1.28x (>= 1.19) | 1.50x (>= 1.17) | `ADOPT` |
+| 8192 x 16 | training | 3.1734 / 3.6116 | 2.8708 / 3.4428 | — | 0.90x (>= 0.88) | 0.95x (>= 0.86) | `DELEGATE` |
+| 8192 x 128 | inference | 9.2520 / 10.6251 | 23.5524 / 28.7454 | — | 2.55x (>= 2.46) | 2.71x (>= 2.34) | `HERO` |
+| 8192 x 128 | training | 13.0682 / 15.9714 | 30.8693 / 37.5851 | — | 2.36x (>= 2.28) | 2.35x (>= 2.23) | `HERO` |
+| 8192 x 1024 | inference | 79.9495 / 106.7420 | 246.5509 / 310.8904 | — | 3.08x (>= 3.01) | 2.91x (>= 2.85) | `HERO` |
+| 8192 x 1024 | training | 104.9094 / 131.2231 | 406.7780 / 453.3636 | — | 3.88x (>= 3.74) | 3.45x (>= 3.35) | `HERO` |
+
+#### RMSNorm
+
+| Rows x width | Mode | `alrust` p50 / p95 (ms) | PyTorch p50 / p95 (ms) | `torch.compile` p50 / p95 (ms) | p50 speedup (95 % bound) | p95 speedup (95 % bound) | Tier |
+| :--- | :--- | :--- | :--- | :--- | :--- | :--- | :--- |
+| 1 x 256 | inference | 0.0120 / 0.0196 | 0.0141 / 0.0207 | — | 1.18x (>= 1.09) | 1.05x (>= 0.98) | `DELEGATE` |
+| 1 x 256 | training | 0.0738 / 0.1294 | 0.0859 / 0.1408 | — | 1.16x (>= 1.08) | 1.09x (>= 1.01) | `CANDIDATE_LOW_MARGIN` |
+| 1 x 1024 | inference | 0.0119 / 0.0190 | 0.0141 / 0.0212 | — | 1.18x (>= 1.05) | 1.12x (>= 1.03) | `CANDIDATE_LOW_MARGIN` |
+| 1 x 1024 | training | 0.0833 / 0.1233 | 0.1003 / 0.1892 | — | 1.21x (>= 1.08) | 1.53x (>= 1.26) | `ADOPT` |
+| 1 x 4096 | inference | 0.0139 / 0.0198 | 0.0177 / 0.0235 | — | 1.27x (>= 1.10) | 1.19x (>= 0.98) | `DELEGATE` |
+| 1 x 4096 | training | 0.0849 / 0.1345 | 0.1021 / 0.1555 | — | 1.20x (>= 1.07) | 1.16x (>= 0.96) | `DELEGATE` |
+| 16 x 256 | inference | 0.0121 / 0.0174 | 0.0142 / 0.0202 | — | 1.17x (>= 1.14) | 1.16x (>= 1.04) | `ADOPT` |
+| 16 x 256 | training | 0.0749 / 0.1583 | 0.0935 / 0.1322 | — | 1.25x (>= 1.19) | 0.84x (>= 0.67) | `DELEGATE` |
+| 16 x 1024 | inference | 0.0149 / 0.0236 | 0.0190 / 0.0287 | — | 1.27x (>= 1.22) | 1.21x (>= 1.15) | `ADOPT` |
+| 16 x 1024 | training | 0.0824 / 0.1602 | 0.1335 / 0.1660 | — | 1.62x (>= 1.52) | 1.04x (>= 0.88) | `DELEGATE` |
+| 16 x 4096 | inference | 0.0291 / 0.0465 | 0.0431 / 0.0596 | — | 1.48x (>= 1.41) | 1.28x (>= 1.04) | `ADOPT` |
+| 16 x 4096 | training | 0.3440 / 0.7218 | 0.4653 / 0.7844 | — | 1.35x (>= 1.21) | 1.09x (>= 0.86) | `DELEGATE` |
+| 256 x 256 | inference | 0.0308 / 0.0407 | 0.0435 / 0.0633 | — | 1.41x (>= 1.34) | 1.56x (>= 1.32) | `HERO` |
+| 256 x 256 | training | 0.2731 / 0.4215 | 0.4006 / 0.5937 | — | 1.47x (>= 1.14) | 1.41x (>= 1.29) | `HERO` |
+| 256 x 1024 | inference | 0.1903 / 0.2950 | 0.1423 / 0.1924 | — | 0.75x (>= 0.68) | 0.65x (>= 0.57) | `DELEGATE` |
+| 256 x 1024 | training | 0.7859 / 1.3463 | 0.9935 / 1.7096 | — | 1.26x (>= 1.19) | 1.27x (>= 0.90) | `DELEGATE` |
+| 256 x 4096 | inference | 0.4573 / 0.7563 | 0.8373 / 0.9893 | — | 1.83x (>= 1.73) | 1.31x (>= 1.01) | `HERO` |
+| 256 x 4096 | training | 3.7994 / 7.8587 | 4.2782 / 4.8646 | — | 1.13x (>= 1.03) | 0.62x (>= 0.59) | `DELEGATE` |
+| 4096 x 256 | inference | 0.4511 / 0.7496 | 0.9506 / 1.3480 | — | 2.11x (>= 1.96) | 1.80x (>= 1.64) | `HERO` |
+| 4096 x 256 | training | 2.3201 / 6.1663 | 4.3049 / 5.5890 | — | 1.86x (>= 1.73) | 0.91x (>= 0.71) | `DELEGATE` |
+| 4096 x 1024 | inference | 1.5109 / 3.0641 | 3.6398 / 4.1009 | — | 2.41x (>= 2.01) | 1.34x (>= 1.22) | `HERO` |
+| 4096 x 1024 | training | 11.6449 / 13.6769 | 20.8797 / 26.2345 | — | 1.79x (>= 1.75) | 1.92x (>= 1.45) | `HERO` |
+| 4096 x 4096 | inference | 11.1425 / 12.6389 | 39.9076 / 45.8393 | — | 3.58x (>= 3.50) | 3.63x (>= 3.38) | `HERO` |
+| 4096 x 4096 | training | 66.2428 / 75.5404 | 210.5498 / 249.5397 | — | 3.18x (>= 3.05) | 3.30x (>= 2.51) | `HERO` |
+
+This trial ran without `torch.compile` (`--no-compile`), so its tiers compare with eager PyTorch only; the gate adds the compiled baseline to every row.
+<!-- b2-trial:end -->
+
+### Headroom probe (development server, information only)
+
+Which operations of section 2.13 could a Rust kernel speed up at all? The probe compares the best PyTorch time with an
+estimated floor: writing every output once, reading every input once, or alrust's call cost, whichever is larger. The
+estimate was off by up to about 30 % in both directions and leaves out arithmetic, so it overstates the headroom of
+operations with `exp` or `sqrt`. It chose what B2 builds; it decides nothing about routing.
+
+<!-- b2-headroom:begin -->
+Information. **VERIFIED (local)** 2026-12-22 13:55, `python python/benchmarks/probe_b2_headroom.py --no-compile --ops RMSNorm,LayerNorm,GroupNorm,Softmax,LogSoftmax,CrossEntropy,Sparsemax`. Linux-6.18.44-fc-v4990-x86_64-with-glibc2.39, x86_64, Python 3.13.18, PyTorch 2.16.0+cu132, 2 threads, CPU capability AVX512, torch.compile in 0 of 168 rows.
+
+Headroom = best PyTorch time (eager or `torch.compile`) / an estimated floor (memory traffic or alrust's call cost; not arithmetic). Below 1.15 a kernel cannot reach `ADOPT`.
+
+| Operation | Mode | Headroom | Shapes at 1.15 or more | Which (rows x width) |
+| :--- | :--- | :--- | :--- | :--- |
+| RMSNorm | inference | 1.79 to 6.79 | 12 of 12 | 1x256, 1x1024, 1x4096, 16x256, 16x1024, 16x4096, 256x256, 256x1024, 256x4096, 4096x256, 4096x1024, 4096x4096 |
+| RMSNorm | training | 2.89 to 18.13 | 12 of 12 | 1x256, 1x1024, 1x4096, 16x256, 16x1024, 16x4096, 256x256, 256x1024, 256x4096, 4096x256, 4096x1024, 4096x4096 |
+| LayerNorm | inference | 0.42 to 2.72 | 11 of 12 | 1x256, 1x1024, 1x4096, 16x256, 16x1024, 16x4096, 256x256, 256x1024, 256x4096, 4096x256, 4096x1024 |
+| LayerNorm | training | 0.97 to 10.37 | 10 of 12 | 1x4096, 16x256, 16x1024, 16x4096, 256x256, 256x1024, 256x4096, 4096x256, 4096x1024, 4096x4096 |
+| GroupNorm | inference | 0.49 to 4.50 | 9 of 12 | 1x256, 1x1024, 1x4096, 16x256, 16x1024, 16x4096, 256x256, 256x1024, 4096x4096 |
+| GroupNorm | training | 1.78 to 10.97 | 12 of 12 | 1x256, 1x1024, 1x4096, 16x256, 16x1024, 16x4096, 256x256, 256x1024, 256x4096, 4096x256, 4096x1024, 4096x4096 |
+| Softmax | inference | 0.78 to 5.89 | 9 of 12 | 16x16, 16x128, 16x1024, 256x16, 256x128, 256x1024, 4096x16, 4096x128, 4096x1024 |
+| Softmax | training | 0.71 to 8.63 | 7 of 12 | 16x1024, 256x16, 256x128, 256x1024, 4096x16, 4096x128, 4096x1024 |
+| LogSoftmax | inference | 0.83 to 5.87 | 9 of 12 | 16x16, 16x128, 16x1024, 256x16, 256x128, 256x1024, 4096x16, 4096x128, 4096x1024 |
+| LogSoftmax | training | 0.68 to 8.00 | 7 of 12 | 16x1024, 256x16, 256x128, 256x1024, 4096x16, 4096x128, 4096x1024 |
+| CrossEntropy | inference | 1.73 to 16.99 | 12 of 12 | 1x16, 1x128, 1x1024, 16x16, 16x128, 16x1024, 256x16, 256x128, 256x1024, 4096x16, 4096x128, 4096x1024 |
+| CrossEntropy | training | 1.17 to 18.89 | 12 of 12 | 1x16, 1x128, 1x1024, 16x16, 16x128, 16x1024, 256x16, 256x128, 256x1024, 4096x16, 4096x128, 4096x1024 |
+| Sparsemax | inference | 10.11 to 351.27 | 12 of 12 | 1x16, 1x128, 1x1024, 16x16, 16x128, 16x1024, 256x16, 256x128, 256x1024, 4096x16, 4096x128, 4096x1024 |
+| Sparsemax | training | 3.70 to 161.94 | 12 of 12 | 1x16, 1x128, 1x1024, 16x16, 16x128, 16x1024, 256x16, 256x128, 256x1024, 4096x16, 4096x128, 4096x1024 |
+
+The same probe with `torch.compile`, on the smallest and largest shapes:
+
+Information. **VERIFIED (local)** 2026-12-22 13:56, `python python/benchmarks/probe_b2_headroom.py --quick --ops RMSNorm,LayerNorm,CrossEntropy`. Linux-6.18.44-fc-v4990-x86_64-with-glibc2.39, x86_64, Python 3.13.18, PyTorch 2.16.0+cu132, 2 threads, CPU capability AVX512, torch.compile in 12 of 12 rows.
+
+Headroom = best PyTorch time (eager or `torch.compile`) / an estimated floor (memory traffic or alrust's call cost; not arithmetic). Below 1.15 a kernel cannot reach `ADOPT`.
+
+| Operation | Mode | Headroom | Shapes at 1.15 or more | Which (rows x width) |
+| :--- | :--- | :--- | :--- | :--- |
+| RMSNorm | inference | 1.16 to 3.22 | 2 of 2 | 1x256, 4096x4096 |
+| RMSNorm | training | 1.58 to 2.10 | 2 of 2 | 1x256, 4096x4096 |
+| LayerNorm | inference | 1.05 to 1.20 | 1 of 2 | 4096x4096 |
+| LayerNorm | training | 1.02 to 1.81 | 1 of 2 | 4096x4096 |
+| CrossEntropy | inference | 1.13 to 3.76 | 1 of 2 | 4096x1024 |
+| CrossEntropy | training | 0.96 to 4.76 | 1 of 2 | 4096x1024 |
+<!-- b2-headroom:end -->
+
+---
+
+## B2 backfill — the rest of section 2.13
+
+The 51 items of section 2.13 that B2 left to PyTorch (activations, normalizations, dropout
+variants, losses): each now has an API in `alrust.nn` and a Rust kernel, tested against PyTorch and
+float64 references. Rules: DECISIONS.md, "B2 backfill, build rule" and "B2 backfill, gate". Until
+the gate has run on the reference machine every item runs PyTorch (`router.B2X_CAPABILITIES` is
+empty).
+
+### Gate on the reference machine
+
+`UNVERIFIED`: not run yet. Command: `python python/benchmarks/bench_b2x.py --update-benchmarks`.
+
+<!-- b2x-gate:begin -->
+Not run yet.
+<!-- b2x-gate:end -->
+
+### Trial on the development server (information only, not the gate)
+
+<!-- b2x-trial:begin -->
+**Information only, not the gate**. **VERIFIED (local)** 2026-12-23 02:15, `python python/benchmarks/bench_b2x.py --no-compile --update-benchmarks`. Linux-6.18.44-fc-v4990-x86_64-with-glibc2.39, x86_64, Python 3.13.18, PyTorch 2.16.0+cu132, 2 threads, CPU capability AVX512, 95 minutes.
+
+s = min(p50 speedup, p95 speedup) over PyTorch eager only (this run used `--no-compile`; the gate also compares `torch.compile`), 50 runs each. Tiers as in DECISIONS.md; per-row numbers in the JSON file.
+
+| Item | Checks | HERO | ADOPT | CANDIDATE_LOW_MARGIN | DELEGATE | INCOMPLETE | s |
+| :--- | :--- | :--- | :--- | :--- | :--- | :--- | :--- |
+| ReLU | gradcheck ok, parity 0.0e+00 ok | 0 | 0 | 0 | 12 | 0 | 0.23x to 1.04x |
+| LeakyReLU | gradcheck ok, parity 0.0e+00 ok | 0 | 0 | 0 | 12 | 0 | 0.25x to 0.93x |
+| PReLU | gradcheck ok, parity 0.0e+00 ok | 0 | 0 | 0 | 12 | 0 | 0.05x to 0.46x |
+| ELU | gradcheck ok, parity 3.1e-08 ok | 0 | 1 | 0 | 11 | 0 | 0.37x to 1.30x |
+| SELU | gradcheck ok, parity 8.9e-08 ok | 0 | 1 | 0 | 11 | 0 | 0.37x to 1.18x |
+| CELU | gradcheck ok, parity 3.1e-08 ok | 0 | 0 | 0 | 12 | 0 | 0.36x to 1.16x |
+| Hardswish | gradcheck ok, parity 6.3e-08 ok | 0 | 0 | 0 | 12 | 0 | 0.24x to 0.93x |
+| Hardsigmoid | gradcheck ok, parity 0.0e+00 ok | 0 | 0 | 0 | 12 | 0 | 0.24x to 0.94x |
+| Softplus | gradcheck ok, parity 6.2e-08 ok | 0 | 0 | 0 | 12 | 0 | 0.22x to 0.95x |
+| Softsign | gradcheck ok, parity 5.9e-08 ok | 6 | 1 | 1 | 4 | 0 | 0.76x to 3.63x |
+| Tanh | gradcheck ok, parity 1.2e-07 ok | 0 | 0 | 0 | 12 | 0 | 0.08x to 0.67x |
+| Sigmoid | gradcheck ok, parity 1.5e-07 ok | 0 | 0 | 0 | 12 | 0 | 0.10x to 0.73x |
+| LogSigmoid | gradcheck ok, parity 8.0e-08 ok | 1 | 2 | 0 | 9 | 0 | 0.23x to 1.62x |
+| Softmax | gradcheck ok, parity 1.2e-07 ok | 0 | 0 | 0 | 12 | 0 | 0.18x to 0.87x |
+| LogSoftmax | gradcheck ok, parity 9.3e-08 ok | 0 | 0 | 0 | 12 | 0 | 0.16x to 0.90x |
+| Gumbel-Softmax | gradcheck ok, parity 4.4e-07 ok | 0 | 0 | 0 | 12 | 0 | 0.28x to 0.89x |
+| LayerNorm | gradcheck ok, parity 4.7e-07 ok | 0 | 0 | 0 | 12 | 0 | 0.18x to 0.92x |
+| BatchNorm | gradcheck ok, parity 1.0e-06 ok | 0 | 0 | 0 | 12 | 0 | 0.24x to 0.85x |
+| GroupNorm | gradcheck ok, parity 3.4e-07 ok | 0 | 0 | 1 | 11 | 0 | 0.29x to 1.10x |
+| InstanceNorm | gradcheck ok, parity 5.1e-07 ok | 2 | 0 | 1 | 9 | 0 | 0.44x to 2.20x |
+| WeightNorm | gradcheck ok, parity 1.7e-07 ok | 0 | 0 | 0 | 12 | 0 | 0.17x to 0.58x |
+| SpectralNorm | gradcheck ok, parity 1.3e-07 ok | 1 | 0 | 0 | 11 | 0 | 0.18x to 1.47x |
+| LocalResponseNorm | gradcheck ok, parity 1.2e-07 ok | 9 | 0 | 0 | 3 | 0 | 0.82x to 3.33x |
+| Dropout | keep fraction 0.900, values and gradient ok | 7 | 2 | 0 | 3 | 0 | 0.55x to 4.51x |
+| DropPath | keep fraction 0.900, values and gradient ok | 0 | 0 | 0 | 12 | 0 | 0.26x to 0.88x |
+| Stochastic Depth | keep fraction 1.000, values and gradient ok | 0 | 0 | 0 | 12 | 0 | 0.21x to 0.92x |
+| CrossEntropy | gradcheck ok, parity 8.0e-08 ok | 2 | 0 | 0 | 10 | 0 | 0.18x to 1.48x |
+| NLL | gradcheck ok, parity 8.0e-08 ok | 0 | 0 | 0 | 12 | 0 | 0.06x to 0.68x |
+| KL | gradcheck ok, parity 1.2e-07 ok | 5 | 0 | 0 | 7 | 0 | 0.73x to 4.22x |
+| BCE | gradcheck ok, parity 1.2e-07 ok | 5 | 0 | 0 | 7 | 0 | 0.71x to 8.15x |
+| BCEWithLogits | gradcheck ok, parity 2.0e-07 ok | 3 | 0 | 0 | 9 | 0 | 0.63x to 4.39x |
+| MSE | gradcheck ok, parity 1.2e-07 ok | 2 | 0 | 0 | 10 | 0 | 0.17x to 2.62x |
+| L1 | gradcheck ok, parity 2.1e-07 ok | 4 | 1 | 0 | 7 | 0 | 0.46x to 5.52x |
+| SmoothL1/Huber | gradcheck ok, parity 1.6e-07 ok | 1 | 1 | 0 | 10 | 0 | 0.46x to 1.51x |
+| Focal | gradcheck ok, parity 1.0e-07 ok | 2 | 0 | 1 | 9 | 0 | 0.39x to 1.83x |
+| SigmoidFocal | gradcheck ok, parity 1.5e-07 ok | 2 | 1 | 0 | 9 | 0 | 0.64x to 3.43x |
+| Dice/IoU/Tversky | gradcheck ok, parity 1.2e-07 ok | 4 | 1 | 0 | 7 | 0 | 0.31x to 4.66x |
+| InfoNCE | gradcheck ok, parity 1.6e-07 ok | 0 | 0 | 2 | 10 | 0 | 0.45x to 1.12x |
+| Triplet | gradcheck ok, parity 1.1e-07 ok | 1 | 0 | 0 | 11 | 0 | 0.12x to 1.34x |
+| Margin | gradcheck ok, parity 2.1e-07 ok | 4 | 0 | 1 | 7 | 0 | 0.56x to 9.01x |
+| CosineEmbedding | gradcheck ok, parity 9.4e-08 ok | 3 | 0 | 0 | 9 | 0 | 0.52x to 1.99x |
+| CTC | gradcheck ok, parity 1.3e-05 ok | 0 | 0 | 0 | 12 | 0 | 0.09x to 0.72x |
+| Quantile/Pinball | gradcheck ok, parity 1.8e-08 ok | 9 | 1 | 0 | 2 | 0 | 1.04x to 7.78x |
+| Hinge | gradcheck ok, parity 2.2e-07 ok | 6 | 0 | 0 | 6 | 0 | 0.73x to 10.34x |
+| MultiMargin | gradcheck ok, parity 2.6e-06 ok | 8 | 0 | 0 | 4 | 0 | 0.18x to 6.75x |
+| MultiLabelSoftMargin | gradcheck ok, parity 1.5e-07 ok | 6 | 0 | 0 | 6 | 0 | 0.45x to 8.84x |
+| PoissonNLL | gradcheck ok, parity 7.2e-08 ok | 2 | 0 | 1 | 9 | 0 | 0.46x to 4.18x |
+| GaussianNLL | gradcheck ok, parity 1.1e-07 ok | 10 | 0 | 0 | 2 | 0 | 1.13x to 6.99x |
+| VICReg | gradcheck ok, parity 2.6e-07 ok | 2 | 1 | 1 | 8 | 0 | 0.17x to 1.66x |
+| Barlow Twins | gradcheck ok, parity 8.6e-07 ok | 0 | 0 | 0 | 12 | 0 | 0.27x to 1.07x |
+| DINO | gradcheck ok, parity 1.3e-06 ok | 8 | 1 | 0 | 3 | 0 | 0.94x to 3.91x |
+<!-- b2x-trial:end -->
+
+### Kernel timings before and after the optimization round (information only, not the gate)
+
+**VERIFIED (local)** 2026-12-23, development server (Linux, 2 cores, AVX-512, Python 3.13, PyTorch
+2.16.0+cu132, 2 threads). `python python/benchmarks/kernels_b2x.py`, run once on the commit
+before the round (`d88a092`, built the same way) and once after it. The script calls the Rust
+kernels directly through `alrust._raw` (no autograd, no routing) and PyTorch's matching ATen
+operations, `float32`, median of up to 2000 calls each.
+
+Each cell is PyTorch's time divided by alrust's (above 1: alrust is faster), before the round and
+**after**. The 4096 x 4096 rows are bound by memory, and on this shared server their absolute
+times moved by up to 3x between the two runs, for PyTorch as much as for alrust; the ratios are
+what can be compared, and even they are rough: two runs an hour apart, with the same code path for that row,
+gave `tanh` at 256 x 256 0.65 and 0.27. This server has AVX-512, which PyTorch uses (16 lanes) and alrust does not
+(8 lanes); the reference machine has AVX2 only. None of this is the gate.
+
+| Kernel | 256x256 before | after | 4096x256 before | after | 256x4096 before | after | 4096x4096 before | after |
+| :--- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| `softmax` | 0.27 | **0.50** | 0.59 | **0.82** | 0.51 | **0.71** | 0.45 | **1.04** |
+| `softmax_bwd` | 0.44 | **0.50** | 0.82 | **0.71** | 0.73 | **0.70** | 0.63 | **0.90** |
+| `tanh` | 0.01 | **0.27** | 0.03 | **0.35** | 0.02 | **0.37** | 0.11 | **0.91** |
+| `tanh_bwd` | 0.01 | **0.12** | 0.03 | **0.34** | 0.03 | **0.35** | 0.04 | **0.49** |
+| `softplus` | 0.05 | **1.18** | 0.06 | **1.04** | 0.07 | **1.25** | 0.13 | **0.92** |
+| `logsigmoid` | 0.06 | **0.94** | 0.09 | **1.24** | 0.11 | **1.20** | 0.20 | **1.79** |
+| `layer_norm` | 0.57 | **0.76** | 0.50 | **0.94** | 0.48 | **0.83** | 1.03 | **1.06** |
+| `layer_norm_bwd` | 0.24 | **0.64** | 0.40 | **1.02** | 0.37 | **0.56** | 0.59 | **1.08** |
+| `batch_norm` | 0.14 | **1.48** | 0.07 | **0.91** | 0.05 | **0.86** | 0.11 | **1.04** |
+| `mse` | 0.28 | **1.64** | 0.43 | **1.81** | 0.34 | **1.50** | 0.34 | **7.02** |
+| `mse_bwd` | 0.07 | **1.73** | 0.24 | **0.95** | 0.28 | **1.18** | 0.47 | **1.31** |
+| `bce_logits` | 0.10 | **1.46** | 0.19 | **2.24** | 0.14 | **3.05** | 0.34 | **4.50** |
+| `ce` | 0.10 | **0.53** | 0.12 | **0.78** | 0.19 | **0.64** | 0.44 | **2.00** |
+| `ce_bwd` | 0.04 | **0.25** | 0.09 | **0.58** | 0.09 | **0.58** | 0.21 | **1.35** |
+| `dino` | 0.98 | **4.45** | 0.70 | **3.71** | 0.54 | **2.56** | 1.06 | **3.38** |
+
+
+### Trial before and after the optimization round (information only, not the gate)
+
+The same command on the same server, `python python/benchmarks/bench_b2x.py --no-compile`: on 2026-12-22 before the
+round (611 of 612 rows; stopped during DINO 4096 x 4096 training) and on 2026-12-23 after it (612 rows, table above).
+These rows go through the modules and `autograd`, so they include alrust's call cost, which the kernel table does not.
+s = min(p50, p95 speedup) over PyTorch eager; the median is over each item's 12 rows.
+
+Totals before: HERO 63, ADOPT 11, CANDIDATE_LOW_MARGIN 7, DELEGATE 530.
+After: HERO 115, ADOPT 14, CANDIDATE_LOW_MARGIN 9, DELEGATE 474.
+
+| Item | median s before | after | HERO + ADOPT rows before | after |
+| :--- | ---: | ---: | ---: | ---: |
+| ReLU | 0.46 | **0.43** | 0 | **0** |
+| LeakyReLU | 0.45 | **0.47** | 0 | **0** |
+| PReLU | 0.28 | **0.25** | 0 | **0** |
+| ELU | 0.76 | **0.64** | 1 | **1** |
+| SELU | 0.63 | **0.67** | 2 | **1** |
+| CELU | 0.64 | **0.71** | 1 | **0** |
+| Hardswish | 0.52 | **0.46** | 0 | **0** |
+| Hardsigmoid | 0.48 | **0.40** | 0 | **0** |
+| Softplus | 0.11 | **0.52** | 0 | **0** |
+| Softsign | 1.29 | **1.30** | 7 | **7** |
+| Tanh | 0.07 | **0.37** | 0 | **0** |
+| Sigmoid | 0.39 | **0.46** | 0 | **0** |
+| LogSigmoid | 0.10 | **0.77** | 0 | **3** |
+| Softmax | 0.29 | **0.33** | 0 | **0** |
+| LogSoftmax | 0.31 | **0.35** | 0 | **0** |
+| Gumbel-Softmax | 0.33 | **0.44** | 0 | **0** |
+| LayerNorm | 0.30 | **0.41** | 0 | **0** |
+| BatchNorm | 0.13 | **0.59** | 0 | **0** |
+| GroupNorm | 0.44 | **0.43** | 0 | **0** |
+| InstanceNorm | 0.92 | **0.87** | 4 | **2** |
+| WeightNorm | 0.31 | **0.30** | 0 | **0** |
+| SpectralNorm | 0.55 | **0.45** | 1 | **1** |
+| LocalResponseNorm | 1.69 | **1.73** | 11 | **9** |
+| Dropout | 1.36 | **1.42** | 6 | **9** |
+| DropPath | 0.36 | **0.41** | 0 | **0** |
+| Stochastic Depth | 0.36 | **0.38** | 0 | **0** |
+| CrossEntropy | 0.15 | **0.40** | 0 | **2** |
+| NLL | 0.22 | **0.19** | 0 | **0** |
+| KL | 0.77 | **0.98** | 1 | **5** |
+| BCE | 0.88 | **1.02** | 3 | **5** |
+| BCEWithLogits | 0.66 | **0.91** | 0 | **3** |
+| MSE | 0.34 | **0.91** | 0 | **2** |
+| L1 | 0.51 | **1.20** | 1 | **5** |
+| SmoothL1/Huber | 0.20 | **0.55** | 0 | **2** |
+| Focal | 0.26 | **0.68** | 1 | **2** |
+| SigmoidFocal | 0.78 | **0.95** | 1 | **3** |
+| Dice/IoU/Tversky | 0.97 | **1.02** | 5 | **5** |
+| InfoNCE | 0.72 | **0.76** | 0 | **0** |
+| Triplet | 0.69 | **0.64** | 1 | **1** |
+| Margin | 0.78 | **0.95** | 1 | **4** |
+| CosineEmbedding | 0.89 | **0.88** | 3 | **3** |
+| CTC | 0.42 | **0.31** | 0 | **0** |
+| Quantile/Pinball | 0.88 | **2.10** | 5 | **10** |
+| Hinge | 0.99 | **1.25** | 5 | **6** |
+| MultiMargin | 1.44 | **2.71** | 6 | **8** |
+| MultiLabelSoftMargin | 0.74 | **1.54** | 1 | **6** |
+| PoissonNLL | 0.79 | **0.86** | 0 | **2** |
+| GaussianNLL | 0.86 | **2.10** | 4 | **10** |
+| VICReg | 0.85 | **0.94** | 2 | **3** |
+| Barlow Twins | 0.67 | **0.73** | 1 | **0** |
+| DINO | 0.05 (11 of 12 rows) | **1.38** | 0 | **9** |
+
+### Headroom on the CPU (decided the build rule)
+
+<!-- b2-backfill-headroom:begin -->
+Information. **VERIFIED (local)** 2026-12-22, `python python/benchmarks/probe_b2_backfill.py --no-compile`. Linux-6.18.44-fc-v4990-x86_64-with-glibc2.39, x86_64, Python 3.13.18, PyTorch 2.16.0+cu132, 2 threads, CPU capability AVX512, torch.compile in 0 of 612 rows (eager baseline only).
+
+Headroom = best PyTorch time (eager or `torch.compile`) / floor (alrust's call cost, or memory traffic plus the matrix products PyTorch must also do; not arithmetic). Rule (DECISIONS.md, "B2 backfill, build rule"): BUILD at 1.30 or more on two shapes of one mode; DELEGATE (proof) below 1.15 everywhere.
+
+| Item | Inference headroom | Training headroom | Verdict |
+| :--- | :--- | :--- | :--- |
+| ReLU | 0.52 to 1.14 (0 of 6 at 1.30+) | 0.49 to 2.35 (4 of 6 at 1.30+) | BUILD |
+| LeakyReLU | 0.79 to 1.18 (0 of 6 at 1.30+) | 0.53 to 2.16 (4 of 6 at 1.30+) | BUILD |
+| PReLU | 1.00 to 1.41 (1 of 6 at 1.30+) | 0.77 to 9.40 (4 of 6 at 1.30+) | BUILD |
+| ELU | 1.18 to 8.36 (5 of 6 at 1.30+) | 0.69 to 4.36 (4 of 6 at 1.30+) | BUILD |
+| SELU | 0.79 to 9.73 (5 of 6 at 1.30+) | 0.67 to 4.34 (4 of 6 at 1.30+) | BUILD |
+| CELU | 0.86 to 9.46 (5 of 6 at 1.30+) | 0.73 to 4.34 (4 of 6 at 1.30+) | BUILD |
+| Hardswish | 0.90 to 1.62 (1 of 6 at 1.30+) | 0.63 to 2.33 (4 of 6 at 1.30+) | BUILD |
+| Hardsigmoid | 0.57 to 1.58 (1 of 6 at 1.30+) | 0.54 to 2.36 (4 of 6 at 1.30+) | BUILD |
+| Softplus | 0.82 to 10.88 (5 of 6 at 1.30+) | 0.64 to 4.62 (4 of 6 at 1.30+) | BUILD |
+| Softsign | 1.93 to 4.62 (6 of 6 at 1.30+) | 1.28 to 7.53 (4 of 6 at 1.30+) | BUILD |
+| Tanh | 1.21 to 2.20 (4 of 6 at 1.30+) | 0.78 to 2.37 (4 of 6 at 1.30+) | BUILD |
+| Sigmoid | 0.83 to 2.83 (4 of 6 at 1.30+) | 0.74 to 2.44 (4 of 6 at 1.30+) | BUILD |
+| LogSigmoid | 1.51 to 9.39 (6 of 6 at 1.30+) | 0.80 to 4.21 (4 of 6 at 1.30+) | BUILD |
+| Softmax | 0.95 to 4.10 (5 of 6 at 1.30+) | 0.69 to 3.00 (4 of 6 at 1.30+) | BUILD |
+| LogSoftmax | 0.83 to 3.55 (4 of 6 at 1.30+) | 0.69 to 3.28 (4 of 6 at 1.30+) | BUILD |
+| Gumbel-Softmax | 1.29 to 2.85 (5 of 6 at 1.30+) | 0.96 to 3.61 (5 of 6 at 1.30+) | BUILD |
+| LayerNorm | 1.05 to 2.58 (5 of 6 at 1.30+) | 1.43 to 4.10 (6 of 6 at 1.30+) | BUILD |
+| BatchNorm | 1.44 to 15.58 (6 of 6 at 1.30+) | 2.09 to 5.67 (6 of 6 at 1.30+) | BUILD |
+| GroupNorm | 1.03 to 8.91 (5 of 6 at 1.30+) | 1.59 to 7.55 (6 of 6 at 1.30+) | BUILD |
+| InstanceNorm | 2.02 to 10.41 (6 of 6 at 1.30+) | 1.65 to 6.31 (6 of 6 at 1.30+) | BUILD |
+| WeightNorm | 0.94 to 1.52 (1 of 6 at 1.30+) | 0.77 to 2.34 (4 of 6 at 1.30+) | BUILD |
+| SpectralNorm | 1.07 to 10.70 (5 of 6 at 1.30+) | 5.76 to 21.02 (6 of 6 at 1.30+) | BUILD |
+| LocalResponseNorm | 8.72 to 73.11 (6 of 6 at 1.30+) | 4.22 to 53.86 (6 of 6 at 1.30+) | BUILD |
+| Dropout | 3.16 to 45.98 (6 of 6 at 1.30+) | 1.03 to 17.98 (5 of 6 at 1.30+) | BUILD |
+| DropPath | 0.95 to 3.17 (3 of 6 at 1.30+) | 0.99 to 2.79 (4 of 6 at 1.30+) | BUILD |
+| Stochastic Depth | 1.01 to 2.84 (3 of 6 at 1.30+) | 0.99 to 2.90 (4 of 6 at 1.30+) | BUILD |
+| CrossEntropy | 1.49 to 11.43 (6 of 6 at 1.30+) | 1.02 to 5.60 (4 of 6 at 1.30+) | BUILD |
+| NLL | 0.01 to 1.40 (1 of 6 at 1.30+) | 0.74 to 1.59 (3 of 6 at 1.30+) | BUILD |
+| KL | 3.32 to 37.55 (6 of 6 at 1.30+) | 2.23 to 23.09 (6 of 6 at 1.30+) | BUILD |
+| BCE | 4.00 to 121.79 (6 of 6 at 1.30+) | 1.75 to 34.28 (6 of 6 at 1.30+) | BUILD |
+| BCEWithLogits | 4.85 to 17.78 (6 of 6 at 1.30+) | 1.62 to 12.39 (6 of 6 at 1.30+) | BUILD |
+| MSE | 2.54 to 4.26 (6 of 6 at 1.30+) | 1.00 to 4.15 (5 of 6 at 1.30+) | BUILD |
+| L1 | 2.89 to 7.19 (6 of 6 at 1.30+) | 1.38 to 5.89 (6 of 6 at 1.30+) | BUILD |
+| SmoothL1/Huber | 2.89 to 5.50 (6 of 6 at 1.30+) | 0.93 to 5.00 (4 of 6 at 1.30+) | BUILD |
+| Focal | 6.89 to 22.33 (6 of 6 at 1.30+) | 3.31 to 10.44 (6 of 6 at 1.30+) | BUILD |
+| SigmoidFocal | 16.95 to 67.15 (6 of 6 at 1.30+) | 6.54 to 36.65 (6 of 6 at 1.30+) | BUILD |
+| Dice/IoU/Tversky | 9.07 to 19.66 (6 of 6 at 1.30+) | 6.58 to 17.13 (6 of 6 at 1.30+) | BUILD |
+| InfoNCE | 1.12 to 15.06 (4 of 6 at 1.30+) | 1.23 to 9.18 (5 of 6 at 1.30+) | BUILD |
+| Triplet | 4.81 to 8.91 (6 of 6 at 1.30+) | 3.59 to 15.23 (6 of 6 at 1.30+) | BUILD |
+| Margin | 2.96 to 9.61 (6 of 6 at 1.30+) | 1.85 to 13.42 (6 of 6 at 1.30+) | BUILD |
+| CosineEmbedding | 6.08 to 14.21 (6 of 6 at 1.30+) | 4.58 to 13.17 (6 of 6 at 1.30+) | BUILD |
+| CTC | 3.38 to 399.68 (6 of 6 at 1.30+) | 1.62 to 382.67 (6 of 6 at 1.30+) | BUILD |
+| Quantile/Pinball | 4.32 to 12.67 (6 of 6 at 1.30+) | 2.33 to 32.06 (6 of 6 at 1.30+) | BUILD |
+| Hinge | 5.65 to 86.23 (6 of 6 at 1.30+) | 1.79 to 37.69 (6 of 6 at 1.30+) | BUILD |
+| MultiMargin | 0.91 to 55.52 (5 of 6 at 1.30+) | 0.82 to 27.33 (5 of 6 at 1.30+) | BUILD |
+| MultiLabelSoftMargin | 9.21 to 40.75 (6 of 6 at 1.30+) | 3.37 to 20.25 (6 of 6 at 1.30+) | BUILD |
+| PoissonNLL | 2.81 to 11.49 (6 of 6 at 1.30+) | 1.41 to 7.17 (6 of 6 at 1.30+) | BUILD |
+| GaussianNLL | 9.41 to 26.31 (6 of 6 at 1.30+) | 3.81 to 18.49 (6 of 6 at 1.30+) | BUILD |
+| VICReg | 1.24 to 27.67 (5 of 6 at 1.30+) | 1.81 to 32.98 (6 of 6 at 1.30+) | BUILD |
+| Barlow Twins | 1.21 to 26.57 (5 of 6 at 1.30+) | 1.25 to 27.69 (5 of 6 at 1.30+) | BUILD |
+| DINO | 13.52 to 99.10 (6 of 6 at 1.30+) | 5.72 to 82.57 (6 of 6 at 1.30+) | BUILD |
+
+The floor counts memory traffic and alrust's call cost, not arithmetic: for items heavy in `exp`, `log` or `pow` (DINO, CTC, the focal losses, LRN) the true headroom is much smaller than shown. The rule needs room only to justify writing a kernel; whether it is used is the gate's decision.
+<!-- b2-backfill-headroom:end -->
+
+### Headroom on the GPU (RTX 3060)
+
+`UNVERIFIED`: not run yet. No CUDA kernel is written for a backfill item before this probe shows
+room. Command: `python python/benchmarks/probe_b2x_gpu.py --update-benchmarks`.
+
+<!-- b2x-gpu-headroom:begin -->
+Not run yet.
+<!-- b2x-gpu-headroom:end -->
+
+---
+
 ## Phase 2 — one-layer LSTM gate
 
 Rule, fixed before the first measurement: the targets are variable-length input and small batches, hidden

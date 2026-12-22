@@ -5,11 +5,17 @@ from __future__ import annotations
 
 from . import (
     _build,  # noqa: F401  (first: refuses ambiguous builds)
+    activation,
     cells,
+    glu,
     graph,
+    loss,
     nn,
+    norm,
+    rms_norm,
     router,
     scan,
+    sparsemax,
 )
 from ._alrust_rs import get_num_threads, set_num_threads, version
 from ._device import DevicePolicy, get_device_policy, set_device_policy
@@ -51,15 +57,21 @@ __all__ = [
     "get_device_policy",
     "get_num_threads",
     "cells",
+    "activation",
+    "glu",
+    "loss",
+    "norm",
     "graph",
     "mish",
     "nn",
     "optimize",
     "packed_tanh_rnn",
+    "rms_norm",
     "router",
     "sample_neighbors",
     "sample_subgraph",
     "scan",
+    "sparsemax",
     "set_activation_policy",
     "set_device_policy",
     "set_num_threads",

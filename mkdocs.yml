@@ -39,4 +39,6 @@ nav:
   - Problems and questions: 7-problems.md
   - For research groups: 8-research.md
   - New recurrent layers: 9-new-layers.md
+  - Gated units, sparsemax, RMSNorm: 10-gated-units-and-sparsemax.md
+  - Activations, norms, losses: 11-activations-norms-losses.md
 copyright: MIT or Apache-2.0

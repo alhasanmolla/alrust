@@ -229,3 +229,192 @@ def cell_bwd_at(
     inputs: tuple[int, ...],
     outputs: tuple[int, int, int, int, int],
 ) -> None: ...
+def glu_fwd_at(double: bool, kind: str, shape: tuple[int, int], io: tuple[int, int]) -> None: ...
+def glu_bwd_at(
+    double: bool, kind: str, shape: tuple[int, int], io: tuple[int, int, int]
+) -> None: ...
+def sparsemax_fwd_at(double: bool, shape: tuple[int, int], io: tuple[int, int]) -> None: ...
+def sparsemax_bwd_at(double: bool, shape: tuple[int, int], io: tuple[int, int, int]) -> None: ...
+def rms_norm_fwd_at(
+    double: bool,
+    shape: tuple[int, int],
+    eps: float,
+    weighted: bool,
+    io: tuple[int, int, int, int],
+) -> None: ...
+def rms_norm_bwd_at(
+    double: bool,
+    shape: tuple[int, int],
+    weighted: bool,
+    io: tuple[int, int, int, int, int, int],
+) -> None: ...
+
+# B2 backfill (b2x.rs): addresses of tensors checked in _raw.py
+def unary_fwd_at(
+    double: bool, kind: str, p: tuple[float, float], n: int, io: tuple[int, int]
+) -> None: ...
+def unary_bwd_at(
+    double: bool, kind: str, p: tuple[float, float], n: int, io: tuple[int, int, int]
+) -> None: ...
+def prelu_fwd_at(
+    double: bool, shape: tuple[int, int, int], nw: int, io: tuple[int, int, int]
+) -> None: ...
+def prelu_bwd_at(
+    double: bool, shape: tuple[int, int, int], nw: int, io: tuple[int, int, int, int, int]
+) -> None: ...
+def softmax_fwd_at(
+    double: bool, shape: tuple[int, int], log: bool, scale: float, io: tuple[int, int]
+) -> None: ...
+def softmax_bwd_at(
+    double: bool, shape: tuple[int, int], log: bool, scale: float, io: tuple[int, int, int]
+) -> None: ...
+def layer_norm_fwd_at(
+    double: bool,
+    shape: tuple[int, int],
+    eps: float,
+    has: tuple[bool, bool],
+    io: tuple[int, int, int, int, int, int],
+) -> None: ...
+def layer_norm_bwd_at(
+    double: bool,
+    shape: tuple[int, int],
+    flags: tuple[bool, bool, bool],
+    io: tuple[int, int, int, int, int, int, int, int],
+) -> None: ...
+def group_norm_fwd_at(
+    double: bool,
+    shape: tuple[int, int, int, int],
+    eps: float,
+    has: tuple[bool, bool],
+    io: tuple[int, int, int, int, int, int],
+) -> None: ...
+def group_norm_bwd_at(
+    double: bool,
+    shape: tuple[int, int, int, int],
+    flags: tuple[bool, bool, bool],
+    io: tuple[int, int, int, int, int, int, int, int],
+) -> None: ...
+def batch_norm_train_at(
+    double: bool,
+    shape: tuple[int, int, int],
+    eps_momentum: tuple[float, float],
+    has: tuple[bool, bool, bool, bool],
+    io: tuple[int, int, int, int, int, int, int, int],
+) -> None: ...
+def batch_norm_eval_at(
+    double: bool,
+    shape: tuple[int, int, int],
+    has: tuple[bool, bool],
+    io: tuple[int, int, int, int, int, int],
+) -> None: ...
+def batch_norm_bwd_at(
+    double: bool,
+    shape: tuple[int, int, int],
+    training: bool,
+    flags: tuple[bool, bool, bool],
+    io: tuple[int, int, int, int, int, int, int, int],
+) -> None: ...
+def lrn_at(
+    double: bool,
+    backward: bool,
+    shape: tuple[int, int, int, int],
+    abk: tuple[float, float, float],
+    io: tuple[int, int, int],
+) -> None: ...
+def weight_norm_fwd_at(
+    double: bool, shape: tuple[int, int], io: tuple[int, int, int, int]
+) -> None: ...
+def weight_norm_bwd_at(
+    double: bool, shape: tuple[int, int], io: tuple[int, int, int, int, int, int]
+) -> None: ...
+def spectral_norm_fwd_at(
+    double: bool, shape: tuple[int, int], iters: int, eps: float, io: tuple[int, int, int, int]
+) -> float: ...
+def spectral_norm_bwd_at(
+    double: bool, shape: tuple[int, int], sigma: float, io: tuple[int, int, int, int, int]
+) -> None: ...
+def dropout_fwd_at(double: bool, n: int, p: float, seed: int, io: tuple[int, int, int]) -> None: ...
+def dropout_bwd_at(double: bool, n: int, p: float, io: tuple[int, int, int]) -> None: ...
+def scale_rows_at(double: bool, shape: tuple[int, int], io: tuple[int, int, int]) -> None: ...
+def point_loss_fwd_at(
+    double: bool,
+    kind: str,
+    p: tuple[float, float],
+    n: int,
+    divisor: float,
+    io: tuple[int, int, int],
+) -> float: ...
+def point_loss_bwd_at(
+    double: bool,
+    kind: str,
+    p: tuple[float, float],
+    n: int,
+    scale: float,
+    io: tuple[int, int, int, int, int, int],
+) -> None: ...
+def class_loss_fwd_at(
+    double: bool,
+    kind: str,
+    p: tuple[float, float],
+    shape: tuple[int, int],
+    divisor: float,
+    io: tuple[int, int],
+) -> float: ...
+def class_loss_bwd_at(
+    double: bool,
+    kind: str,
+    p: tuple[float, float],
+    shape: tuple[int, int],
+    scale: float,
+    io: tuple[int, int, int],
+) -> None: ...
+def tversky_at(
+    double: bool,
+    backward: bool,
+    shape: tuple[int, int],
+    abe: tuple[float, float, float],
+    io: tuple[int, int, int, int],
+) -> None: ...
+def cosine_embedding_at(
+    double: bool,
+    backward: bool,
+    shape: tuple[int, int],
+    margin: float,
+    io: tuple[int, int, int, int, int, int],
+) -> None: ...
+def triplet_at(
+    double: bool,
+    backward: bool,
+    shape: tuple[int, int],
+    params: tuple[float, float, bool],
+    io: tuple[int, int, int, int, int, int, int],
+) -> None: ...
+def vicreg_at(
+    double: bool,
+    shape: tuple[int, int],
+    coeffs: tuple[float, ...],
+    want_grad: bool,
+    io: tuple[int, int, int, int],
+) -> float: ...
+def barlow_twins_at(
+    double: bool,
+    shape: tuple[int, int],
+    lambd_eps: tuple[float, float],
+    want_grad: bool,
+    io: tuple[int, int, int, int],
+) -> float: ...
+def dino_at(
+    double: bool,
+    shape: tuple[int, int, int, int],
+    temps: tuple[float, float],
+    want_grad: bool,
+    io: tuple[int, int, int, int],
+) -> float: ...
+def ctc_at(
+    double: bool,
+    shape: tuple[int, int, int, int],
+    ntargets: int,
+    zero_inf: bool,
+    want_grad: bool,
+    io: tuple[int, int, int, int, int, int, int],
+) -> None: ...

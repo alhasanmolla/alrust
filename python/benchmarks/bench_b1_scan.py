@@ -81,9 +81,16 @@ _shipped = router.use_rust_scan
 ROUTE: dict[str, bool | None] = {"rust": None}  # None: the shipped rule
 
 
-def _route(kind: str, tokens: int, width: int, dtype: torch.dtype, *rest: Any) -> bool:
+def _route(
+    kind: str,
+    tokens: int,
+    width: int,
+    dtype: torch.dtype,
+    steps: tuple[int, int] | torch.Tensor | None = None,
+    training: bool | None = None,
+) -> bool:
     forced = ROUTE["rust"]
-    return _shipped(kind, tokens, width, dtype, *rest) if forced is None else forced
+    return _shipped(kind, tokens, width, dtype, steps, training) if forced is None else forced
 
 
 router.use_rust_scan = _route

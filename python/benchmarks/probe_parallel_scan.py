@@ -41,7 +41,7 @@ def row(steps: int, batch: int, hidden: int) -> str:
     reference = scan.linear_scan_torch(a, b, h0, shape)[0]
     error = (parallel(a, b, h0, steps, batch) - reference).abs().max().item()
     original = router.use_rust_scan
-    router.use_rust_scan = lambda *_args, **_kw: True  # type: ignore[assignment]
+    router.use_rust_scan = lambda *_args, **_kw: True
     try:
         ms = time_all(
             {
@@ -51,7 +51,7 @@ def row(steps: int, batch: int, hidden: int) -> str:
             }
         )
     finally:
-        router.use_rust_scan = original  # type: ignore[assignment]
+        router.use_rust_scan = original
     loop, par, rust = ms["loop"], ms["parallel"], ms["rust"]
     return (
         f"| {steps} | {batch} | {hidden} | {error:.1e} | {loop:.3f} | {par:.3f}"

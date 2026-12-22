@@ -605,8 +605,24 @@ fn check_len(name: &str, len: usize, want: usize) -> Result<()> {
     }
 }
 
+/// Work, in rough units of one simple arithmetic operation per value, below which the B2
+/// backfill kernels stay on the calling thread. Handing a call to the thread pool cost 10 to 20
+/// microseconds in a Rust test program on the 2-core trial server and more inside Python (a
+/// 256 x 256 LayerNorm took 50 microseconds threaded, 22 on one thread), so two threads only pay
+/// off on calls that take tens of microseconds alone. With the norms' weight of 2 this is the
+/// same 2^18 values at which the B2 RMSNorm kernel starts threads.
+pub const PAR_WORK: usize = 1 << 19;
+
+/// Whether `values` values at about `cost` operations each are worth the thread pool. Decided
+/// from the shape only, so results never depend on it beyond the task partition, which is
+/// shape-only too.
+#[inline]
+pub fn worth_threads(values: usize, cost: usize) -> bool {
+    values.saturating_mul(cost) >= PAR_WORK
+}
+
 /// True if this CPU runs the AVX2 and FMA versions of the loops.
-fn use_avx2() -> bool {
+pub(crate) fn use_avx2() -> bool {
     #[cfg(all(feature = "simd", target_arch = "x86_64"))]
     {
         is_x86_feature_detected!("avx2") && is_x86_feature_detected!("fma")

@@ -82,3 +82,163 @@ the trial informed it are recorded in DECISIONS.md. Decisions for 0.1.0 and thei
 - Optionally re-run the MinLSTM `DELEGATE` row and its neighbours on new shapes.
 - No end-to-end training benchmark exists for B1, so the 1.05x end-to-end hero criterion cannot be applied yet.
 - The paper describes 0.1.0; B1 is not in it.
+
+## B2: activations, norms and losses (2026-12-22)
+
+**Scope agreed with the owner:** section 2.13 (61 items, 3 already `COMPLETE`); build the few kernels with a real chance,
+delegate the rest with reasons; no pure-PyTorch loss functions; stop before B3.
+
+### Built
+
+| Item | Where | Correctness | Speed |
+| :--- | :--- | :--- | :--- |
+| GLU, SwiGLU, GeGLU (exact and tanh), ReGLU: `a * act(b)`, functions and modules | `python/alrust/glu.py`, `crates/alrust-core/src/glu.rs` | `VERIFIED (server)`: float64 references, finite differences, gradcheck, PyTorch's own `F.glu`, 3-D input, any `dim`, views, NaN | `UNVERIFIED`: gate not run on the reference machine |
+| Sparsemax, function and module | `python/alrust/sparsemax.py`, `crates/alrust-core/src/sparsemax.rs` | `VERIFIED (server)`: known values, bisection reference (another method), sort-based PyTorch, gradcheck, Hypothesis, NaN and `inf` rows | `UNVERIFIED` |
+| RMSNorm, function and module (`F.rms_norm` and `nn.RMSNorm` signatures, same `state_dict`) | `python/alrust/rms_norm.py`, `crates/alrust-core/src/rms_norm.rs` | `VERIFIED (server)`: float64 reference, finite differences for input and weight, `F.rms_norm`, `nn.RMSNorm`, gradcheck | `UNVERIFIED` |
+| Headroom probe and gate script | `probe_b2_headroom.py`, `bench_b2.py`, `_tiered.py` | Smoke tests and two server trials | — |
+
+Routing: `router.B2_CAPABILITIES` is empty; every B2 operation runs PyTorch until the gate has run on the reference machine
+and a routing rule is written in DECISIONS.md.
+
+Checks at the end of the batch, `VERIFIED (server)`: see the delivery message (Rust and Python test counts, clippy with
+`undocumented_unsafe_blocks`, ruff, mypy for Linux and Windows, documentation examples, `mkdocs --strict`, licence
+headers, `audit_matrix.py --check`).
+
+### Not built, with the reason
+
+| Items | Reason |
+| :--- | :--- |
+| Cross-entropy | Strongest unbuilt candidate (3.8x to 4.8x headroom over `torch.compile` at 4096 x 1024, none at 1 row); left out to keep B2 to its agreed size |
+| LayerNorm, GroupNorm, softmax, log-softmax | Native one-pass kernels; LayerNorm within 1.05x of the floor at the smallest shape, and `torch.compile` does not beat it |
+| BatchNorm, InstanceNorm, LocalResponseNorm, dropout, the other activations | One vectorized pass in PyTorch already; not probed |
+| Losses (MSE, Huber, BCE, KL, focal, Dice, IoU, Tversky, InfoNCE, triplet, CTC, pinball, VICReg, Barlow Twins, DINO, ...) | A few PyTorch operations, a small share of a training step; CTC has a native CPU kernel. No pure-PyTorch versions, as agreed |
+
+AUDIT_MATRIX.md: 477 items, 6 `COMPLETE`, 21 `PARTIAL` (6 more than after B1: the four gated
+units, Sparsemax and RMSNorm), 450 `MISSING`.
+
+### Mistakes found and corrected during the batch
+
+- The gated units first applied the activation to the first half, unlike `F.glu`; the test against `F.glu` caught it.
+- The headroom probe's floor was wrong twice (page faults of a fresh buffer; then no allocation at all) before the
+  version used, which is still only an estimate.
+- The first full probe would have taken about 2.5 hours (I had counted half its rows); it was stopped and replaced by an
+  eager-only run plus a compiled run on the smallest and largest shapes.
+- RMSNorm's sums did not vectorize, and calls of medium size went through the thread pool at a loss; both fixed and
+  measured (RESEARCH_LOG.md, R8).
+- `ruff format` over the whole package touched unrelated files twice; those changes were reverted each time.
+
+### Open
+
+- Install Visual Studio Build Tools (C++) on the reference machine, run `bench_b2.py --update-benchmarks` from Developer
+  PowerShell, and paste back `reports/b2_gate_summary.txt`. Without the compiler every row is `INCOMPLETE`.
+- Then write the B2 routing rule. Expect few gated-unit rows to pass against `torch.compile`.
+- Cross-entropy as a later candidate.
+
+## B2 backfill: the rest of section 2.13 (2026-12-22)
+
+**Scope, from the owner's enforcement rules of 2026-12-22:** every item of section 2.13 gets a callable API, a stub and a
+parity test; a Rust kernel where the probe shows room; no item is `DELEGATE` without a prototype or proof. Stop after
+the batch with the counts below.
+
+### Counts (rule 4)
+
+`PENDING-TARGET`: built and tested on the development server; its speed gate has not run on the reference machine, so
+it is neither a verified pass nor a verified `DELEGATE`.
+
+| Section | Total required (N) | VERIFIED-PASS (X) | VERIFIED-DELEGATE (Y) | PENDING-TARGET | MISSING/STUB (Z) |
+| :--- | :--- | :--- | :--- | :--- | :--- |
+| 2.13 (B2 and backfill) | 61 | 3 (GELU, SiLU, Mish; phase 1 gate) | 0 | 58 (the 6 of B2, the 52 of the backfill) | 0 |
+| 2.4 (B1), not part of this round | 25 | 3 (LSTM, GRU, packed layouts) | 0 | 12 | 10 |
+
+X + Y = 3, not 61, so by rule 4 section 2.13 is not complete: Z = 0, but 58 items wait for the gate. Section 2.4 still
+has 10 `MISSING` items (Jordan RNN, Peephole LSTM, CIFG, xLSTM, MGU, RWKV, RetNet, TCN, WaveNet, LayerNorm LSTM).
+
+GPU: no CUDA kernel was written for a backfill item. The rule (DECISIONS.md, "B2 backfill, gate") is that the GPU probe
+runs on the RTX 3060 first; `probe_b2x_gpu.py` is ready and has not run.
+
+### Built
+
+| Items | Where | Correctness, `VERIFIED (server)` |
+| :--- | :--- | :--- |
+| 12 element-wise activations and PReLU | `activation.py`, `unary.rs` | PyTorch's functions in float64 (1e-9) and float32, gradcheck, NaN and `inf` |
+| Softmax, log-softmax, Gumbel-softmax | `activation.py`, `softmax.rs` | `torch.softmax`, any `dim`, given Gumbel noise, gradcheck |
+| LayerNorm, GroupNorm, InstanceNorm, BatchNorm (train, eval, running statistics), LocalResponseNorm | `norm.py`, `norms.rs` | PyTorch's modules and functions, `state_dict` keys, gradcheck, finite differences in Rust |
+| WeightNorm, SpectralNorm (parametrizations with PyTorch's names and buffers) | `norm.py`, `norms.rs`, `spectral.rs` | PyTorch's parametrizations over three training steps, buffers included |
+| Dropout, DropPath, stochastic depth | `norm.py`, `dropout.rs` | Mask statistics and exact values; DropPath and stochastic depth draw the same masks as their PyTorch form |
+| 26 losses | `loss.py`, `losses.rs`, `ssl.rs`, `ctc.rs` | PyTorch's losses or the authors' formulas, gradcheck, finite differences in Rust, CTC against a brute-force sum over alignments |
+| Headroom probe (CPU and GPU), gate script | `probe_b2_backfill.py`, `probe_b2x_gpu.py`, `bench_b2x.py` | Probe run (612 rows); server trials of the gate script (the first stopped at a check bug, fixed; the full one gave 611 of 612 rows, BENCHMARKS.md); the GPU probe exits cleanly without CUDA |
+
+Routing: `router.B2X_CAPABILITIES` is empty; every item runs PyTorch.
+
+### Mistakes found and corrected during the batch
+
+- I wrote the Rust kernels before the probe had finished. The build rule was fixed first, and the probe then sent every
+  item to `BUILD`, so nothing was built that the rule would have left out.
+- The first Python wrappers detached their inputs before `autograd.Function.apply`, so no gradient flowed; the parity
+  tests caught it.
+- The first parity tests drew a new output gradient for each side of a comparison.
+- Three PyTorch conventions (Hardsigmoid's and CELU's gradients, the spectral-norm order) were missed at first
+  (RESEARCH_LOG.md, R9).
+- The gate script's checks perturbed targets as well as inputs, which took BCE targets out of [0, 1]; the first trial
+  stopped there. The checks now vary the main input only (all inputs are covered by the test suite).
+
+### Open
+
+- An optimization round before the gate (RESEARCH_LOG.md, R9): vectorized `tanh` and `log1p`, fewer passes and a
+  lower thread threshold for the row kernels, `f32` loops for the point-wise losses, a parallel DINO gradient.
+- Then the gate on the reference machine and the GPU probe on the RTX 3060.
+- B1 backfill (section 2.4).
+
+## B2 backfill, optimization round (2026-12-23)
+
+**Scope, from the owner's message of 2026-12-22:** optimize the backfill kernels before the gate, on three causes
+(element-wise transcendental functions and point-wise losses; softmax and the norms at mid sizes; DINO's gradient).
+Keep every item callable and tested, keep `router.B2X_CAPABILITIES` empty, run no gate on the reference machine, start
+neither the B1 backfill nor B3.
+
+### Counts (rule 4)
+
+Unchanged by this round: no item was added or removed, and no gate ran on the reference machine.
+
+| Section | Total required (N) | VERIFIED-PASS (X) | VERIFIED-DELEGATE (Y) | PENDING-TARGET | MISSING/STUB (Z) |
+| :--- | :--- | :--- | :--- | :--- | :--- |
+| 2.13 (B2 and backfill) | 61 | 3 (GELU, SiLU, Mish; phase 1 gate) | 0 | 58 | 0 |
+
+### Changed
+
+| Cause (RESEARCH_LOG.md, R9) | Change | Checked by, `VERIFIED (server)` |
+| :--- | :--- | :--- |
+| `tanh`, `ln`, `ln(1 + u)` one value at a time | `float32` polynomials; one `ln(1 + exp(-abs(x)))` for Softplus, LogSigmoid, BCE with logits | `b2x_tests.rs` accuracy test against `f64` (relative error below 5e-7); all parity tests |
+| Point-wise and class losses in `f64`, kind inside the loop | Computed in the input's type, kind outside the loop | Parity tests in `float32` and `float64`, gradcheck |
+| Norms in several passes; compiler vectorization depended on the build | One read for the moments, shifted by the first value; explicit AVX2 sums for `float32`; BatchNorm per-channel blocks; GroupNorm backward in 8 lanes | A BatchNorm `(N, C)` parity row; large-shape tests against `float64`, one with a LayerNorm input offset by 50; a test that the AVX2 sums equal the portable ones bit for bit |
+| Threads below the size where they pay | Work estimate per call instead of fixed thresholds | Large-shape tests that run the threaded paths against PyTorch in `float64` |
+| DINO one sample at a time | 8 lanes per sample, parallel sample blocks | Parity and large-shape tests |
+
+Server trial of the gate script (information only): `HERO` 63 to 115, `ADOPT` 11 to 14, `DELEGATE` 530 to 474 of 612
+rows (BENCHMARKS.md).
+
+Tests: 743 Python tests pass (704 before, plus 39 new), 18 skipped (CUDA); all Rust tests pass with and without default
+features; clippy (both CI configurations), rustfmt, ruff, mypy, the licence check, the docs examples and
+`mkdocs build --strict` pass. `UNVERIFIED`: CI's `cargo check` on Rust 1.85 (this server cannot download that
+toolchain); the new AVX2 code follows the pattern of `native.rs`, which that job already builds.
+
+### Mistakes found and corrected during the round
+
+- My first large-shape test drew the output gradient in the input's type, so the `float32` and `float64` runs got
+  different gradients and the comparison failed for a reason that was the test's. It now draws in `float64`.
+- The first one-pass moment sums were vectorized in my Rust test program but not in the wheel's build; found by reading
+  the machine code, fixed with explicit AVX2 sums.
+- My report on the backfill said clippy passed in both CI configurations. It did not: `b2x_tests.rs` had a tuple type
+  that clippy's `type_complexity` lint rejects under `-D warnings` (checked again on commit `d88a092` today). That
+  patch would have failed CI's clippy step. This round names the type (`PointCase`), and both clippy configurations
+  now pass.
+- I split the cross-entropy sums into two sweeps as for the norms; that was slower, measured, and undone.
+- The first thread rule started threads at 256 x 256 for LayerNorm, which made the call slower inside Python (50 against
+  22 us); the rule was raised.
+
+### Open
+
+- The gate on the reference machine: `python python/benchmarks/bench_b2x.py --update-benchmarks`.
+- The GPU probe on the RTX 3060: `python python/benchmarks/probe_b2x_gpu.py`.
+- PReLU, VICReg, Barlow Twins, CTC and NLL were not part of this round and stay slow on the server.
+- B1 backfill (section 2.4).

@@ -12,6 +12,22 @@ All notable changes to `alrust` are documented in this file.
   to 256, up to 64 sequences, packed input or dense input with at least 256 steps. Elsewhere the layers use their
   PyTorch loop. See BENCHMARKS.md, B1, and DECISIONS.md, "Batch B1, routing".
 - `alrust.scan.linear_scan` and `complex_columns`: the recurrences `h = a * h + b`, real and complex.
+- Gated linear units and sparsemax (batch B2), in `alrust.nn` as functions and modules: `glu`/`GLU`, `swiglu`/`SwiGLU`,
+  `geglu`/`GeGLU`, `reglu`/`ReGLU` (`a * act(b)` with `a, b = x.chunk(2, dim)`, as `F.glu`) and
+  `sparsemax`/`Sparsemax`, and `rms_norm`/`RMSNorm` (signatures of `F.rms_norm` and `nn.RMSNorm`). Rust kernels,
+  forward and backward, `float32` and `float64`; they run only once the B2
+  speed gate passes on the reference machine, and PyTorch until then. See docs, page 10.
+- The rest of section 2.13 (B2 backfill), in `alrust.nn` and the modules `alrust.activation`, `alrust.norm` and
+  `alrust.loss`, with PyTorch's signatures where PyTorch has the operation: ReLU, LeakyReLU, PReLU, ELU, SELU, CELU,
+  Hardswish, Hardsigmoid, Softplus, Softsign, Tanh, Sigmoid, LogSigmoid, softmax, log-softmax, Gumbel-softmax;
+  LayerNorm, BatchNorm1d/2d/3d, GroupNorm, InstanceNorm1d/2d/3d, LocalResponseNorm, weight and spectral normalization
+  (as parametrizations, same `state_dict` keys as PyTorch's), dropout, DropPath and stochastic depth; cross-entropy
+  (with label smoothing), NLL, KL, BCE, BCE with logits, MSE, L1, smooth L1, Huber, focal (softmax and sigmoid),
+  Dice, Jaccard (IoU), Tversky, InfoNCE, triplet, margin ranking, cosine embedding, CTC, pinball, hinge embedding,
+  multi-class margin, multi-label soft margin, Poisson NLL, Gaussian NLL, VICReg, Barlow Twins and DINO. Each has a Rust
+  kernel (forward and backward, `float32` and `float64`); they run only once the backfill gate passes on the reference
+  machine, and PyTorch until then. Dropout's Rust kernel draws its own masks (repeatable under `torch.manual_seed`, not
+  PyTorch's masks).
 - `alrust.optimize(model)`: swaps the `nn.LSTM`, `nn.GRU`, `nn.RNN`, `nn.GELU`, `nn.SiLU` and `nn.Mish` modules that
   alrust supports for its own, with the same weights. `replaced_layers(model)`, imported with `from alrust.optimize import replaced_layers`, lists them.
 - `alrust.router.calibrate_cached`: calibrates once per machine and reuses the result from a cache file.
@@ -19,6 +35,11 @@ All notable changes to `alrust` are documented in this file.
 
 ### Changed
 - An LSTM with `proj_size` no longer raises an error: it runs in PyTorch.
+- Faster Rust kernels for the B2 backfill items (still not used until their gate passes): vectorized `float32` `tanh`,
+  `ln`, `ln(1 + u)` and softplus core; point-wise and class losses computed in the input's type; LayerNorm, GroupNorm
+  and BatchNorm moments in one read of the data, with explicit AVX2 sums; DINO's gradient in 8 lanes and in parallel;
+  threads only where the work pays for them. `python/benchmarks/kernels_b2x.py` times the raw kernels against
+  PyTorch. See RESEARCH_LOG.md, R10.
 
 ## [0.1.0] - 2026-12-21
 
