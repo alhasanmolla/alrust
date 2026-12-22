@@ -17,7 +17,10 @@ use alrust_core::norms::{
 use alrust_core::softmax::{softmax_backward, softmax_forward};
 use alrust_core::spectral::{spectral_norm_backward, spectral_norm_forward};
 use alrust_core::ssl::{VicregCoeffs, barlow_twins, dino, vicreg};
-use alrust_core::unary::{UnaryKind, prelu_backward, prelu_forward, unary_backward, unary_forward};
+use alrust_core::unary::{
+    UnaryKind, prelu_backward, prelu_forward, unary_backward, unary_backward_from_output,
+    unary_forward,
+};
 
 /// Deterministic values in roughly [-2, 2].
 fn vals(n: usize, seed: u64) -> Vec<f64> {
@@ -163,7 +166,19 @@ fn unary_values_and_gradients() {
             1e-7
         };
         close(&gx, &fd(&x, &f), tol, &format!("{k:?}"));
+        if matches!(k, UnaryKind::Tanh | UnaryKind::Sigmoid) {
+            // the gradient from the output agrees with the one from the input
+            let mut y = vec![0.0; x.len()];
+            unary_forward(k, p0, p1, &x, &mut y).unwrap();
+            let mut gy = vec![0.0; x.len()];
+            unary_backward_from_output(k, &y, &g, &mut gy).unwrap();
+            close(&gy, &gx, 1e-13, &format!("{k:?} from the output"));
+        }
     }
+    let mut gy = vec![0.0; 2];
+    assert!(
+        unary_backward_from_output(UnaryKind::Relu, &[1.0, 2.0], &[1.0, 1.0], &mut gy).is_err()
+    );
     let mut y = vec![0.0; 3];
     unary_forward(UnaryKind::Sigmoid, 0.0, 0.0, &[0.0, 50.0, -50.0], &mut y).unwrap();
     close(&y, &[0.5, 1.0, 0.0], 1e-15, "sigmoid values");

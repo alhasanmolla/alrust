@@ -89,7 +89,7 @@ def pair(op: str, rows: int, width: int) -> tuple[Callable[[], object], Callable
     if op == "tanh_bwd":
         t = torch.tanh(x)
         return (
-            lambda: _raw.unary_backward("tanh", x, g),
+            lambda: _raw.unary_backward_from_output("tanh", t, g),
             lambda: torch.ops.aten.tanh_backward(g, t),
         )
     if op == "layer_norm":

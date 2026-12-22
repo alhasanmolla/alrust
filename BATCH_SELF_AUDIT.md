@@ -236,6 +236,14 @@ toolchain); the new AVX2 code follows the pattern of `native.rs`, which that job
 - The first thread rule started threads at 256 x 256 for LayerNorm, which made the call slower inside Python (50 against
   22 us); the rule was raised.
 
+### Follow-up from the Ryzen kernel timings (2026-12-23)
+
+- Tanh and Sigmoid gradients now come from the saved output, as in PyTorch (Tanh's gradient was 0.2x to 0.4x).
+- LayerNorm's gradient uses at most 16 tasks and merges their partial sums in parallel (0.28x at 256 x 4096).
+- Checked on the server: the Rust tests, the B2 and backfill Python tests (329, including new ones that the output path
+  is used and agrees with the input path), clippy for `alrust-core` and `alrust-bindings` with and without default
+  features, ruff and mypy. The full test suite runs on the reference machine (plan agreed with the owner).
+
 ### Open
 
 - The gate on the reference machine: `python python/benchmarks/bench_b2x.py --update-benchmarks`.

@@ -408,6 +408,71 @@ pub fn unary_backward<T: KernelFloat>(
     Ok(())
 }
 
+/// Whether [`unary_backward_from_output`] serves this kind.
+pub fn backward_from_output(kind: UnaryKind) -> bool {
+    matches!(kind, UnaryKind::Tanh | UnaryKind::Sigmoid)
+}
+
+#[inline(always)]
+fn out_bwd_slice<T: KernelFloat>(kind: UnaryKind, y: &[T], g: &[T], gx: &mut [T]) {
+    let one = T::one_val();
+    // PyTorch's formulas, in its order: tanh_backward `g * (1 - y * y)`, sigmoid_backward
+    // `g * (1 - y) * y`.
+    if kind == UnaryKind::Tanh {
+        for ((o, &yv), &gv) in gx.iter_mut().zip(y).zip(g) {
+            *o = gv * (one - yv * yv);
+        }
+    } else {
+        for ((o, &yv), &gv) in gx.iter_mut().zip(y).zip(g) {
+            *o = gv * (one - yv) * yv;
+        }
+    }
+}
+
+#[cfg(target_arch = "x86_64")]
+#[target_feature(enable = "avx2", enable = "fma")]
+/// # Safety
+/// The CPU must have AVX2 and FMA.
+unsafe fn out_bwd_slice_avx2<T: KernelFloat>(kind: UnaryKind, y: &[T], g: &[T], gx: &mut [T]) {
+    out_bwd_slice(kind, y, g, gx);
+}
+
+fn out_bwd_dispatch<T: KernelFloat>(kind: UnaryKind, y: &[T], g: &[T], gx: &mut [T]) {
+    #[cfg(target_arch = "x86_64")]
+    if use_avx2() {
+        // SAFETY: `use_avx2` checked that the CPU has AVX2 and FMA.
+        unsafe { out_bwd_slice_avx2(kind, y, g, gx) };
+        return;
+    }
+    out_bwd_slice(kind, y, g, gx);
+}
+
+/// Gradient of Tanh or Sigmoid from the forward pass's output `y` (as PyTorch keeps it), which
+/// needs no `exp`: [`unary_backward`] recomputes the function from the input.
+pub fn unary_backward_from_output<T: KernelFloat>(
+    kind: UnaryKind,
+    y: &[T],
+    g: &[T],
+    gx: &mut [T],
+) -> Result<()> {
+    same_len(&[("g", g.len()), ("gx", gx.len())], y.len())?;
+    if !backward_from_output(kind) {
+        return Err(AlRustError::InvalidShape(format!(
+            "{kind:?}: the gradient from the output is only for Tanh and Sigmoid"
+        )));
+    }
+    #[cfg(feature = "rayon")]
+    if worth_threads(y.len(), 1) {
+        y.par_chunks(chunk(y.len()))
+            .zip(g.par_chunks(chunk(y.len())))
+            .zip(gx.par_chunks_mut(chunk(y.len())))
+            .for_each(|((yc, gc), oc)| out_bwd_dispatch(kind, yc, gc, oc));
+        return Ok(());
+    }
+    out_bwd_dispatch(kind, y, g, gx);
+    Ok(())
+}
+
 /// PReLU on `x` laid out as `(outer, channels, inner)` with one slope per channel (or one slope
 /// for all, `w.len() == 1`): `x` where positive, else `w[c] * x`.
 pub fn prelu_forward<T: KernelFloat>(

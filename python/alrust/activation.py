@@ -24,19 +24,27 @@ from .glu import route
 # --- element-wise activations: one Rust kernel for all of them --------------------------------
 
 
+_FROM_OUTPUT = frozenset({"tanh", "sigmoid"})
+
+
 class _UnaryFn(torch.autograd.Function):
     @staticmethod
     def forward(ctx: Any, x: torch.Tensor, kind: str, p0: float, p1: float) -> torch.Tensor:
         x = _raw.plain(x)
-        ctx.save_for_backward(x)
+        y = _raw.unary_forward(kind, x, p0, p1)
+        # Tanh and Sigmoid keep their output, as PyTorch does: the gradient from it needs no exp.
+        ctx.from_output = kind in _FROM_OUTPUT
+        ctx.save_for_backward(y if ctx.from_output else x)
         ctx.kind, ctx.p0, ctx.p1 = kind, p0, p1
-        return _raw.unary_forward(kind, x, p0, p1)
+        return y
 
     @staticmethod
     @once_differentiable
     def backward(ctx: Any, g: torch.Tensor) -> tuple[torch.Tensor | None, None, None, None]:
-        (x,) = ctx.saved_tensors
-        return _raw.unary_backward(ctx.kind, x, _raw.plain(g), ctx.p0, ctx.p1), None, None, None
+        (saved,) = ctx.saved_tensors
+        if ctx.from_output:
+            return _raw.unary_backward_from_output(ctx.kind, saved, _raw.plain(g)), None, None, None
+        return _raw.unary_backward(ctx.kind, saved, _raw.plain(g), ctx.p0, ctx.p1), None, None, None
 
 
 def _unary(

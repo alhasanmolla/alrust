@@ -869,6 +869,17 @@ def unary_backward(
     return gx
 
 
+def unary_backward_from_output(kind: str, y: torch.Tensor, g: torch.Tensor) -> torch.Tensor:
+    """Gradient of ``tanh`` or ``sigmoid`` from the forward output ``y`` (no ``exp``)."""
+    shape = tuple(y.shape)
+    _check_scan(y.dtype, {"y": (y, shape), "g": (g, shape)})
+    gx = torch.empty_like(y)
+    _alrust_rs.unary_out_bwd_at(
+        _f64(y), kind, y.numel(), (y.data_ptr(), g.data_ptr(), gx.data_ptr())
+    )
+    return gx
+
+
 def prelu_forward(x: torch.Tensor, w: torch.Tensor, shape: tuple[int, int, int]) -> torch.Tensor:
     """PReLU of ``x`` seen as ``shape = (outer, channels, inner)`` with slopes ``w``."""
     _check_scan(x.dtype, {"x": (x, tuple(x.shape)), "w": (w, (w.numel(),))})

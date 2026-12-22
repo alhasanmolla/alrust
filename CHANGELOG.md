@@ -38,7 +38,8 @@ All notable changes to `alrust` are documented in this file.
 - Faster Rust kernels for the B2 backfill items (still not used until their gate passes): vectorized `float32` `tanh`,
   `ln`, `ln(1 + u)` and softplus core; point-wise and class losses computed in the input's type; LayerNorm, GroupNorm
   and BatchNorm moments in one read of the data, with explicit AVX2 sums; DINO's gradient in 8 lanes and in parallel;
-  threads only where the work pays for them. `python/benchmarks/kernels_b2x.py` times the raw kernels against
+  threads only where the work pays for them; Tanh and Sigmoid gradients from the saved output, as in
+  PyTorch. `python/benchmarks/kernels_b2x.py` times the raw kernels against
   PyTorch. See RESEARCH_LOG.md, R10.
 
 ## [0.1.0] - 2026-12-21

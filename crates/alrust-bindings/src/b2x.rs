@@ -22,7 +22,10 @@ use alrust_core::norms::{
 use alrust_core::softmax::{softmax_backward, softmax_forward};
 use alrust_core::spectral::{spectral_norm_backward, spectral_norm_forward};
 use alrust_core::ssl::{VicregCoeffs, barlow_twins, dino, vicreg};
-use alrust_core::unary::{UnaryKind, prelu_backward, prelu_forward, unary_backward, unary_forward};
+use alrust_core::unary::{
+    UnaryKind, prelu_backward, prelu_forward, unary_backward, unary_backward_from_output,
+    unary_forward,
+};
 use pyo3::exceptions::PyValueError;
 use pyo3::prelude::*;
 
@@ -110,6 +113,36 @@ fn unary_bwd_at(
 ) -> PyResult<()> {
     let k = unary_kind(kind)?;
     typed!(double, unary_bwd_t(py, k, p, n, io))
+}
+
+fn unary_out_bwd_t<T: KernelFloat>(
+    py: Python<'_>,
+    k: UnaryKind,
+    n: usize,
+    (y, g, gx): (usize, usize, usize),
+) -> PyResult<()> {
+    // SAFETY: as in `unary_fwd_t`; `gx` is a new tensor.
+    let (y, g, gx) = unsafe {
+        (
+            input_at::<T>(y, n)?,
+            input_at::<T>(g, n)?,
+            output_at::<T>(gx, n)?,
+        )
+    };
+    run_detached(py, n >= BIG, || unary_backward_from_output(k, y, g, gx))
+}
+
+/// Gradient of Tanh or Sigmoid from the forward output `y`.
+#[pyfunction]
+fn unary_out_bwd_at(
+    py: Python<'_>,
+    double: bool,
+    kind: &str,
+    n: usize,
+    io: (usize, usize, usize),
+) -> PyResult<()> {
+    let k = unary_kind(kind)?;
+    typed!(double, unary_out_bwd_t(py, k, n, io))
 }
 
 fn prelu_fwd_t<T: KernelFloat>(
@@ -1239,6 +1272,7 @@ fn ctc_at(
 pub fn register(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add_function(wrap_pyfunction!(unary_fwd_at, m)?)?;
     m.add_function(wrap_pyfunction!(unary_bwd_at, m)?)?;
+    m.add_function(wrap_pyfunction!(unary_out_bwd_at, m)?)?;
     m.add_function(wrap_pyfunction!(prelu_fwd_at, m)?)?;
     m.add_function(wrap_pyfunction!(prelu_bwd_at, m)?)?;
     m.add_function(wrap_pyfunction!(softmax_fwd_at, m)?)?;

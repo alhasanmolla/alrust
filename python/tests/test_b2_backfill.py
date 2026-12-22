@@ -25,6 +25,7 @@ from alrust import norm as N
 
 KERNELS = (
     "unary_forward",
+    "unary_backward_from_output",
     "prelu_forward",
     "softmax_forward",
     "layer_norm_forward",
@@ -539,6 +540,29 @@ def test_gradcheck(rust: Any, name: str) -> None:
     )
 
 
+@pytest.mark.parametrize("name", ["tanh", "sigmoid"])
+def test_tanh_and_sigmoid_gradients_use_the_output(
+    rust: Any, monkeypatch: pytest.MonkeyPatch, name: str
+) -> None:
+    """Like PyTorch, the gradient comes from the saved output; the input path is not called."""
+    rust(True)
+    from_input: list[str] = []
+    real = _raw.unary_backward
+
+    def spy(kind: str, *args: Any, **kwargs: Any) -> torch.Tensor:
+        from_input.append(kind)
+        return real(kind, *args, **kwargs)
+
+    monkeypatch.setattr(_raw, "unary_backward", spy)
+    x = _r(40, 33, dtype=torch.float32, scale=3.0)
+    fn = A.tanh if name == "tanh" else A.sigmoid
+    (g,) = torch.autograd.grad(fn(x).sum(), x)
+    ref = torch.tanh if name == "tanh" else torch.sigmoid
+    (want,) = torch.autograd.grad(ref(x).sum(), x)
+    torch.testing.assert_close(g, want, atol=2e-6, rtol=2e-5)
+    assert from_input == []
+
+
 # Shapes past the kernels' parallel thresholds (2**14 to 2**15 values) and with widths that are
 # not multiples of 8, so the threaded tasks, the 8-lane loops and their scalar tails all run.
 BIG: dict[str, Case] = {
@@ -549,6 +573,7 @@ BIG: dict[str, Case] = {
         lambda x: F.softplus(x, 2.0, 5.0),
     ),
     "LogSigmoid": (lambda d: (_r(300, 257, dtype=d, scale=8.0),), A.logsigmoid, F.logsigmoid),
+    "Sigmoid": (lambda d: (_r(300, 257, dtype=d, scale=4.0),), A.sigmoid, torch.sigmoid),
     "Softmax": (
         lambda d: (_r(300, 257, dtype=d, scale=3.0),),
         A.softmax,

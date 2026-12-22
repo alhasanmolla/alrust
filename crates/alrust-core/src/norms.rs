@@ -236,6 +236,7 @@ fn ln_bwd_any<T: KernelFloat>(
     ln_rows_bwd(width, w, x, mean, rstd, g, gx, pw, pb);
 }
 
+#[cfg(feature = "rayon")]
 /// Rows per task: at least 8192 values, at most 64 tasks; from the shape only.
 fn rows_per_task(rows: usize, width: usize) -> usize {
     rows.div_ceil(64)
@@ -339,7 +340,12 @@ pub fn layer_norm_backward<T: KernelFloat>(
     } else {
         w
     };
-    let per = rows_per_task(rows, width);
+    // At most 16 tasks: each keeps `width` partial sums for `gw` and `gb`, so with few rows of
+    // many values (256 x 4096) 64 tasks made the merge as large as the gradient itself.
+    let per = rows
+        .div_ceil(16)
+        .max(8192usize.div_ceil(width.max(1)))
+        .max(1);
     let tasks = rows.div_ceil(per);
     let mut pw = vec![T::zero_val(); tasks * width];
     let mut pb = vec![T::zero_val(); tasks * width];
@@ -379,15 +385,29 @@ pub fn layer_norm_backward<T: KernelFloat>(
             );
         }
     }
+    // Each value adds the tasks' partial sums in task order, whether or not the column blocks run
+    // in parallel, so the result does not depend on the number of threads.
+    let merge = |c0: usize, out: &mut [T], parts: &[T]| {
+        let len = out.len();
+        for part in parts.chunks_exact(width) {
+            for (o, &v) in out.iter_mut().zip(&part[c0..c0 + len]) {
+                *o += v;
+            }
+        }
+    };
     for (out, parts) in [(gw, &pw), (gb, &pb)] {
         if out.is_empty() {
             continue;
         }
-        for part in parts.chunks_exact(width) {
-            for (o, &v) in out.iter_mut().zip(part) {
-                *o += v;
-            }
+        #[cfg(feature = "rayon")]
+        if worth_threads(tasks * width, 1) {
+            let block = width.div_ceil(64).max(256);
+            out.par_chunks_mut(block)
+                .enumerate()
+                .for_each(|(b, o)| merge(b * block, o, parts));
+            continue;
         }
+        merge(0, out, parts);
     }
     Ok(())
 }

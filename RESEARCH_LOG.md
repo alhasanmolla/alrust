@@ -375,3 +375,15 @@ small rows still lose where the raw kernel ties; that cost is not part of this r
 
 **Left for later** (not part of the owner's list for this round): PReLU, which the trial shows at 0.05x to 0.5x;
 VICReg and Barlow Twins, whose cost is the `faer` matrix product; CTC; NLL.
+
+**Follow-up after the first Ryzen run of `kernels_b2x.py` (2026-12-23).** On the reference machine most kernels were
+already faster than PyTorch at the mid and large sizes, with two exceptions that were flaws, not limits:
+
+- Tanh's gradient ran at 0.2x to 0.4x because alrust recomputed `tanh(x)` from the saved input. Tanh and Sigmoid now
+  keep their output, as PyTorch does, and the gradient is `g * (1 - y * y)` and `g * (1 - y) * y`, in PyTorch's order.
+  On the server the Tanh gradient went from 81 to 14 us at 256 x 256 (PyTorch 11 us).
+- LayerNorm's gradient at 256 x 4096 ran at 0.28x: up to 64 tasks each kept 4096 partial sums for the weight and bias
+  gradients, and one thread merged them. It now uses at most 16 tasks and merges in parallel blocks of columns, each
+  value in task order, so the result does not depend on the thread count. On the server: 935 to 693 us (PyTorch 560 us).
+
+Both were found and fixed before the gate, so their gate rows will measure the fixed kernels.
