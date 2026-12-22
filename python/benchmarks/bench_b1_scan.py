@@ -75,14 +75,15 @@ RUN_MIN_S = 0.002  # one run repeats the call until it lasts at least this long
 BOOTSTRAP = 2000  # resamples for the one-sided test
 HERO, ADOPT, LOW = 1.30, 1.15, 1.02
 TIERS = ("HERO", "ADOPT", "CANDIDATE_LOW_MARGIN", "DELEGATE")
+COMPILED = {"tried": 0, "ok": 0}  # whether the torch.compile baseline really ran
 
 _shipped = router.use_rust_scan
 ROUTE: dict[str, bool | None] = {"rust": None}  # None: the shipped rule
 
 
-def _route(kind: str, tokens: int, width: int, dtype: torch.dtype) -> bool:
+def _route(kind: str, tokens: int, width: int, dtype: torch.dtype, *rest: Any) -> bool:
     forced = ROUTE["rust"]
-    return _shipped(kind, tokens, width, dtype) if forced is None else forced
+    return _shipped(kind, tokens, width, dtype, *rest) if forced is None else forced
 
 
 router.use_rust_scan = _route
@@ -246,6 +247,8 @@ def measure(
     if compile_ok and not packed and steps <= COMPILE_MAX_STEPS:
         ROUTE["rust"] = False
         compiled, _ = try_compile(lambda t: layer(t), x)
+        COMPILED["tried"] += 1
+        COMPILED["ok"] += compiled is not None
     for training in (False, True):
         contenders: dict[str, Fn] = {
             "alrust": with_route(call(layer, x, training), True),
@@ -414,6 +417,20 @@ def paste_summary(rows: list[dict[str, Any]], head: list[str], checked: dict[str
     return "\n".join(lines)
 
 
+def compile_line(skipped: bool) -> str:
+    """What the summary says about the ``torch.compile`` baseline: what happened, not the flag."""
+    if skipped:
+        return "compile baseline: no (--no-compile)"
+    tried, ok = COMPILED["tried"], COMPILED["ok"]
+    if tried and ok == tried:
+        return f"compile baseline: yes ({ok} of {tried} shapes compiled)"
+    return (
+        f"compile baseline: FAILED for {tried - ok} of {tried} shapes; those dense rows with "
+        f"at most {COMPILE_MAX_STEPS} steps were compared with the loop only "
+        "(reports/torch_compile_error.txt)"
+    )
+
+
 def main() -> None:
     parser = argparse.ArgumentParser()
     parser.add_argument("--update-benchmarks", action="store_true")
@@ -450,13 +467,21 @@ def main() -> None:
     text = report(rows, f"{kind}. " + machine(command, extra), checked)
     stem = "b1_scan" if full else "b1_scan_trial"
     (REPORTS / f"{stem}.json").write_text(
-        json.dumps({"full": full, "capability": capability, "checks": checked, "rows": rows}),
+        json.dumps(
+            {
+                "full": full,
+                "capability": capability,
+                "checks": checked,
+                "compiled": COMPILED,
+                "rows": rows,
+            }
+        ),
         encoding="utf-8",
     )
     head = [
         f"gate run: {'yes' if full else 'NO (information only)'}",
         machine(command, extra).replace("**", ""),
-        f"compile baseline: {'no' if args.no_compile else 'yes'}",
+        compile_line(args.no_compile),
         *(f"checks {k}: {v}" for k, v in checked.items()),
     ]
     summary = paste_summary(rows, head, checked)

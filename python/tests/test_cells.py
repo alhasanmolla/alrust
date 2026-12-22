@@ -440,19 +440,67 @@ def test_mixed_dtypes_run_in_pytorch(route: Any) -> None:
 
 
 def test_default_rule(monkeypatch: pytest.MonkeyPatch) -> None:
+    """The B1 routing rule (DECISIONS.md, "Batch B1, routing"), boundary by boundary."""
     assert "mingru" in router.SCAN_KINDS and "indrnn" in router.SCAN_KINDS
     with pytest.raises(ValueError):
         router.use_rust_scan("gru", 1, 1, torch.float32)
-    assert frozenset() == router.SCAN_CAPABILITIES  # until the B1 gate passes
-    monkeypatch.setattr(router, "SCAN_CAPABILITIES", frozenset({"AVX2"}))
+    assert frozenset({"AVX2"}) == router.SCAN_CAPABILITIES
+    f32 = torch.float32
+
+    def rule(kind: str, width: int, steps: Any, training: bool = False, dtype: Any = f32) -> bool:
+        return router.use_rust_scan(kind, 0, width, dtype, steps, training)
+
     for cap, dtype, want in (
-        ("AVX2", torch.float32, True),
+        ("AVX2", f32, True),
         ("AVX2", torch.float64, False),
-        ("AVX512", torch.float32, False),
-        ("DEFAULT", torch.float32, False),
+        ("AVX512", f32, False),
+        ("DEFAULT", f32, False),
     ):
         monkeypatch.setattr(torch.backends.cpu, "get_cpu_capability", lambda c=cap: c)
-        assert router.use_rust_scan("sru", 100, 64, dtype) is want
+        assert rule("sru", 64, (512, 8), dtype=dtype) is want
+    monkeypatch.setattr(torch.backends.cpu, "get_cpu_capability", lambda: "AVX2")
+    assert router.use_rust_scan("sru", 100, 64, f32) is False  # shape unknown
+    assert rule("linear_scan", 64, (512, 8)) is False  # not gated on its own
+    # Dense input: at least 256 steps (shorter was not compared with torch.compile).
+    assert [rule("mingru", 64, (t, 8)) for t in (16, 128, 255, 256, 512, 4096)] == [
+        False, False, False, True, True, True,
+    ]  # fmt: skip
+    # Measured range: hidden size up to 256, up to 64 sequences; LRU counts (re, im) pairs.
+    assert rule("rglru", 256, (512, 64)) and not rule("rglru", 257, (512, 8))
+    assert not rule("rglru", 64, (512, 65))
+    assert rule("complex_scan", 512, (512, 8)) and not rule("complex_scan", 514, (512, 8))
+    # Packed input: any length; batch_sizes[0] is the batch.
+    packed = torch.tensor([8] * 12 + [5] * 4)  # T=16, B=8
+    for kind in ("mingru", "qrnn", "rglru", "indrnn", "sru", "complex_scan"):
+        assert rule(kind, 64 * (2 if kind == "complex_scan" else 1), packed), kind
+    assert not rule("sru", 64, torch.tensor([65] * 4))
+    # MinLSTM: short, narrow, small-batch packed inference stays in PyTorch, training does not.
+    assert not rule("minlstm", 64, packed) and rule("minlstm", 64, packed, training=True)
+    assert rule("minlstm", 128, packed)  # hidden 128 and up
+    assert rule("minlstm", 64, torch.tensor([23] * 16))  # 23 sequences and up
+    assert rule("minlstm", 64, torch.tensor([8] * 45))  # 45 steps and up
+    assert rule("minlstm", 64, (512, 8))  # dense is not affected
+
+
+def test_layers_follow_the_rule(route: Any, monkeypatch: pytest.MonkeyPatch) -> None:
+    """Without forcing, a layer runs Rust exactly where the rule says so."""
+    del route  # counts kernel calls; the shipped rule stays in place
+    monkeypatch.setattr(torch.backends.cpu, "get_cpu_capability", lambda: "AVX2")
+    torch.manual_seed(0)
+    gru, lstm = MinGRU(4, 8), MinLSTM(4, 8)
+    for layer, x, want in (
+        (gru, torch.randn(256, 2, 4), True),
+        (gru, torch.randn(128, 2, 4), False),
+        (gru, torch.randn(256, 2, 4).double(), False),
+        (lstm, pack_padded_sequence(torch.randn(16, 3, 4), [16, 9, 4]), False),
+        (lstm, pack_padded_sequence(torch.randn(64, 3, 4), [64, 40, 9]), True),
+    ):
+        data = x.data if isinstance(x, PackedSequence) else x
+        layer = layer.double() if data.dtype is torch.float64 else layer.float()
+        before = _Calls.count
+        with torch.no_grad():
+            layer(x)
+        assert (_Calls.count > before) is want, (type(layer).__name__, want)
 
 
 def test_single_step_and_single_sequence(route: Any) -> None:

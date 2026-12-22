@@ -216,3 +216,29 @@ indicative: the trial has no p95 and no significance test, and a smoke test of t
 large-batch inference rows at `DELEGATE` (MinGRU `T=16, B=64, H=256`, dense 1.26x / 1.13x and packed 1.07x / 0.82x on p50 /
 p95, neither significant on p95). Large-batch inference stays the weak spot. Which rows Rust takes is decided after the gate
 run, from its tiers. Until then the layers run their PyTorch loops.
+
+## R7. The B1 gate on the reference machine
+
+Ryzen 7 5800X, Windows 10, PyTorch 2.14.1, 8 threads, AVX2, 2026-12-22. `VERIFIED (local)`. Tiers and routing:
+BENCHMARKS.md, B1, and DECISIONS.md, "Batch B1, routing".
+
+**The server trial was too pessimistic for large batches.** On the 2-core AVX-512 server, 25 inference rows at `B=64` or
+`H=256` missed 1.30x (R6). On the reference machine the lowest row is 1.20x (QRNN dense `T=16, B=64, H=256`, inference), and
+only 3 rows are below 1.30x. All 210 training rows are `HERO`. A likely reason, not measured: with 8 threads the shared
+matrix product takes a smaller share of the time, so the loop, where Rust wins, takes a larger one. A gate on the
+machine that matters is not optional.
+
+**p95 over 50 runs is fragile, as feared.** The one `DELEGATE` row is decided by one Rust run of 1.13 ms among 49 runs of
+about 0.20 ms. p95 of 50 runs lies between the third- and fourth-slowest values, and the bootstrap draws that run often enough to put the lower
+bound of the p95 speedup at 0.70. The p50 win (2.58x, lower bound 2.54) is not in doubt. The tier rule was followed anyway;
+a larger number of runs, or a trimmed p95, would be a change to write down before a future gate, not a reason to reverse
+this one.
+
+**`torch.compile` did not run.** Its CPU backend compiles C++ and needs MSVC on Windows (`InvalidCxxCompiler`). The script
+caught the error, saved it to `reports/torch_compile_error.txt` and went on with the loop as the only baseline, while its
+summary still said `compile baseline: yes`. The summary now reports what happened. The routing leaves the affected dense
+rows (at most 128 steps) in PyTorch until they are compared with the compiled loop.
+
+**Run time.** The gate took 457 minutes, not the 1 to 2 hours estimated beforehand. The PyTorch loop's training call at
+`T=512, B=64, H=256` alone takes 2 to 7 seconds, and each contender gets 5 warm-up calls, a calibration call and 50 timed
+runs per row.

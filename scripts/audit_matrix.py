@@ -635,8 +635,8 @@ Rule = tuple[str, str, str, str, str, str, str]
 T_LSTM = "`python/tests/test_lstm.py`, `test_gated_routing.py`"
 T_CELLS = "`python/tests/test_cells.py`, `crates/alrust-core/tests/cells_tests.rs`"
 B_GATED = "BENCHMARKS.md: packed and dense gates"
-B_B1 = "`python/benchmarks/bench_b1_scan.py` (tiered gate); not run on the reference machine"
-B1_ACTION = "B1 built; tiered gate pending on the Ryzen, then a routing rule (DECISIONS.md)"
+B_B1 = "`bench_b1_scan.py`: tiered gate on the Ryzen, 416 `HERO` / 3 `ADOPT` / 1 `DELEGATE` (BENCHMARKS.md, B1)"
+B1_ACTION = "Rust for packed and dense >= 256 steps (AVX2, f32); shorter dense input awaits a `torch.compile` comparison"
 
 RULES: list[tuple[str, Rule]] = [
     # ---- 2.4 recurrent: what exists ------------------------------------------------------------

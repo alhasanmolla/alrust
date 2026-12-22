@@ -281,3 +281,44 @@ The end-to-end alternative of the hero tier (1.05x on a whole training step) has
 p50 in all 60 rows). It does not change routing: `router.SCAN_CAPABILITIES` stays empty until the owner chooses, from the
 pasted summary, which rows Rust takes. That routing rule is then written here before it ships. Rust may only take rows that
 are `HERO` or `ADOPT`; a rule drawn by shape must leave out every `CANDIDATE_LOW_MARGIN` and `DELEGATE` row inside its range.
+
+## Batch B1, routing
+
+Written on 2026-12-22 after the tiered gate ran on the reference machine (Ryzen 7 5800X, Windows 10, PyTorch 2.14.1, 8
+threads, AVX2; BENCHMARKS.md, "B1") and before the routing shipped. Rust may only take `HERO` or `ADOPT` rows, and a rule
+drawn by shape must leave out every `CANDIDATE_LOW_MARGIN` and `DELEGATE` row in its range.
+
+**Gate validity.** Gate run on the reference machine, CPU capability AVX2, gradcheck (dense and packed) and the Rust
+against PyTorch check passed for all 7 layers. One part of the method did not run: `torch.compile` needs a C++ compiler
+and none was installed (`InvalidCxxCompiler: Compiler: cl is not found`). The 168 dense rows with at most 128 steps, for
+which the rule asked for the compiled loop as a second baseline, were compared with the plain loop only. Those rows are
+not counted as passed.
+
+**Result.** 416 `HERO`, 3 `ADOPT`, 0 `CANDIDATE_LOW_MARGIN`, 1 `DELEGATE`. The `DELEGATE` row is MinLSTM, packed `T=16,
+B=8, H=64`, inference: 2.58x on p50 (lower bound 2.54), 2.50x on p95 but not significant (lower bound 0.70), because one
+of its 50 Rust runs took 1.13 ms against about 0.20 ms. It is treated as the tier says.
+
+**Rule** (`router.use_rust_scan`). Rust if all of these hold, PyTorch otherwise:
+
+1. The CPU capability is AVX2 (`SCAN_CAPABILITIES = {"AVX2"}`). AVX-512 and other CPUs were not gated.
+2. `float32`. `float64` was not gated.
+3. The kind is one of the gated layers: MinGRU, MinLSTM, QRNN, RG-LRU, LRU (`complex_scan`), IndRNN, SRU.
+   `alrust.scan.linear_scan` on its own was not gated and stays in PyTorch.
+4. Hidden size at most 256 and at most 64 sequences: the measured range, as for the LSTM rules.
+5. Dense input needs at least 256 steps. 128 steps and fewer lack the `torch.compile` comparison; 512 passed; 256 is
+   halfway between them in log scale, the convention of `router.to_ranges`. Packed input has no step limit.
+6. MinLSTM: packed inference with fewer than 45 steps, fewer than 23 sequences and hidden size below 128 stays in
+   PyTorch. That region holds the `DELEGATE` row and ends halfway (log scale) to its passing neighbours: `T=128`,
+   `B=64` and `H=256`.
+
+**Rows.** Of the 420 gate rows, 251 go to Rust (250 `HERO`, 1 `ADOPT`: QRNN packed `T=16, B=64, H=256` inference) and
+169 stay in PyTorch (166 `HERO` and 2 `ADOPT` among the dense rows with at most 128 steps, and the `DELEGATE` row). No
+`CANDIDATE_LOW_MARGIN` or `DELEGATE` row goes to Rust; `test_cells.py::test_default_rule` and `test_layers_follow_the_rule`
+check the boundaries.
+
+**How this can change, and only with a new measurement written down first.**
+
+- Dense input below 256 steps: run the gate's dense rows with at most 128 steps on a machine where `torch.compile` works
+  (Visual Studio Build Tools with the C++ workload on Windows), under the same tiered rule.
+- The MinLSTM region: a re-run of that row and its neighbours, new shapes, under the same rule.
+- Thread counts other than 8, AVX-512, `float64`: not measured.

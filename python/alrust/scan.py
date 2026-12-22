@@ -13,7 +13,7 @@ Rows are time-major: ``(tokens, width)`` with ``steps = (T, B)`` for a dense bat
 
 Every function also has a PyTorch version (``*_torch``), which is the reference in the tests and
 runs wherever Rust does not: other devices, other dtypes, inputs that need second derivatives, and
-machines where the speed gate has not passed (:func:`alrust.router.use_rust_scan`).
+machines and shapes where the speed gate has not passed (:func:`alrust.router.use_rust_scan`).
 """
 
 from __future__ import annotations
@@ -66,7 +66,9 @@ def _loop(
     return torch.cat(outputs), state
 
 
-def _use_rust(kind: str, tensors: tuple[torch.Tensor | None, ...], tokens: int, width: int) -> str:
+def _use_rust(
+    kind: str, tensors: tuple[torch.Tensor | None, ...], tokens: int, width: int, steps: Steps
+) -> str:
     """``"rust"``, ``"copy_to_cpu"`` or ``"torch"`` for these inputs."""
     present = [t for t in tensors if t is not None]
     mode, _ = resolve_device_mode(tuple(present), kind)
@@ -77,7 +79,7 @@ def _use_rust(kind: str, tensors: tuple[torch.Tensor | None, ...], tokens: int, 
         return "torch"
     if any(type(t) not in (torch.Tensor, torch.nn.Parameter) for t in present):
         return "torch"  # FakeTensor, functorch wrappers and other subclasses
-    if not router.use_rust_scan(kind, tokens, width, dtype):
+    if not router.use_rust_scan(kind, tokens, width, dtype, steps, _needs_grad(*tensors)):
         return "torch"
     return mode
 
@@ -182,7 +184,7 @@ def linear_scan(
     if complex and a.shape[-1] % 2:
         raise ValueError("complex rows need an even number of values")
     h_0 = _state(h_0, a, steps)
-    mode = _use_rust("linear_scan", (a, b, h_0), a.shape[0], a.shape[1])
+    mode = _use_rust("linear_scan", (a, b, h_0), a.shape[0], a.shape[1], steps)
     if mode == "torch":
         h, h_n = (complex_scan_torch if complex else linear_scan_torch)(a, b, h_0, steps)
     else:
@@ -255,7 +257,7 @@ def complex_columns(
     _check_rows("b", b, steps)
     if a.shape != (b.shape[1],) or b.shape[1] % 2:
         raise ValueError("a must have one (real, imaginary) pair per column of b")
-    mode = _use_rust("complex_scan", (a, b, h_0), b.shape[0], b.shape[1])
+    mode = _use_rust("complex_scan", (a, b, h_0), b.shape[0], b.shape[1], steps)
     if mode == "torch":
         return complex_columns_torch(a, b, h_0, steps)
     device = b.device
@@ -395,7 +397,7 @@ def cell_scan(
     width = s_0.shape[-1]
     _check_rows("u", u, steps, k * width)
     route = "indrnn" if kind.startswith("indrnn") else kind
-    mode = _use_rust(route, (u, x, p1, p2, s_0), u.shape[0], width)
+    mode = _use_rust(route, (u, x, p1, p2, s_0), u.shape[0], width, steps)
     if mode == "torch":
         return cell_torch(kind, u, x, p1, p2, s_0, steps, c)
     device = u.device

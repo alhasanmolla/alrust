@@ -182,10 +182,9 @@ def use_rust_dense_lstm(steps: int, batch: int, hidden: int, dtype: torch.dtype)
 
 
 # CPU capabilities (``torch.backends.cpu.get_cpu_capability()``) on which the element-wise
-# recurrences of ``alrust.scan`` passed their speed gate (BENCHMARKS.md, "Batch B1"). Elsewhere they
-# run their PyTorch version. Empty until the gate has run on the reference machine; a pass adds
-# "AVX2" here.
-SCAN_CAPABILITIES: frozenset[str] = frozenset()
+# recurrences of ``alrust.scan`` passed their speed gate: the tiered B1 gate on a Ryzen 7 5800X,
+# 2026-12-22 (BENCHMARKS.md, "B1"). Elsewhere they run their PyTorch version.
+SCAN_CAPABILITIES: frozenset[str] = frozenset({"AVX2"})
 SCAN_KINDS = (
     "linear_scan",
     "complex_scan",
@@ -196,20 +195,65 @@ SCAN_KINDS = (
     "indrnn",
     "sru",
 )
+# The kinds the gate measured through their layers. ``linear_scan`` on its own was not gated.
+SCAN_GATED = frozenset(SCAN_KINDS) - {"linear_scan"}
+# Measured range (DECISIONS.md, "Batch B1, routing"): hidden size up to 256, up to 64 sequences.
+SCAN_MAX_HIDDEN = 256
+SCAN_MAX_BATCH = 64
+# Dense input with fewer steps was not compared with ``torch.compile`` (not available on the
+# reference machine), so it stays in PyTorch. 256 lies halfway, in log scale, between 128
+# (not compared) and 512 (passed).
+SCAN_DENSE_MIN_STEPS = 256
 
 
-def use_rust_scan(kind: str, tokens: int, width: int, dtype: torch.dtype) -> bool:
+def use_rust_scan(
+    kind: str,
+    tokens: int,
+    width: int,
+    dtype: torch.dtype,
+    steps: tuple[int, int] | torch.Tensor | None = None,
+    training: bool | None = None,
+) -> bool:
     """True if an element-wise recurrence of ``alrust.scan`` should run in Rust.
 
-    ``kind`` is one of :data:`SCAN_KINDS`. Rule fixed before the gate (DECISIONS.md, "Batch B1"):
-    ``float32`` on CPUs in :data:`SCAN_CAPABILITIES`, for every shape. No CPU is in it yet.
+    ``kind`` is one of :data:`SCAN_KINDS`; ``steps`` is ``(T, B)`` for dense input or the batch
+    sizes of packed input; ``training`` says whether gradients are needed. Rule written after the
+    tiered gate and before it shipped (DECISIONS.md, "Batch B1, routing"): ``float32`` on CPUs in
+    :data:`SCAN_CAPABILITIES`, a gated kind, hidden size at most 256, at most 64 sequences; dense
+    input needs at least 256 steps; MinLSTM keeps short, narrow, packed inference in PyTorch.
+    Without ``steps`` the shape is unknown and the answer is no.
     """
     if kind not in SCAN_KINDS:
         raise ValueError(f"unknown recurrence {kind!r}")
     if _calibrating:
         return True
-    del tokens, width  # one rule for all shapes, unless the gate says otherwise
-    return dtype is torch.float32 and torch.backends.cpu.get_cpu_capability() in SCAN_CAPABILITIES
+    del tokens
+    if (
+        dtype is not torch.float32
+        or torch.backends.cpu.get_cpu_capability() not in SCAN_CAPABILITIES
+        or kind not in SCAN_GATED
+        or steps is None
+    ):
+        return False
+    hidden = width // 2 if kind == "complex_scan" else width  # (real, imaginary) pairs
+    if isinstance(steps, tuple):
+        dense, time, batch = True, steps[0], steps[1]
+    else:
+        dense, time, batch = False, int(steps.numel()), int(steps[0]) if steps.numel() else 0
+    if hidden > SCAN_MAX_HIDDEN or batch > SCAN_MAX_BATCH:
+        return False
+    if dense and time < SCAN_DENSE_MIN_STEPS:
+        return False
+    # One gate row, MinLSTM packed T=16 B=8 H=64 inference, was not a significant win on p95. Its
+    # region ends halfway (log scale) to the passing neighbours T=128, B=64 and H=256.
+    return not (
+        kind == "minlstm"
+        and not dense
+        and not training
+        and time < 45
+        and batch < 23
+        and hidden < 128
+    )
 
 
 def _speedup(ours: Callable[[], object], ref: Callable[[], object], budget_s: float) -> float:

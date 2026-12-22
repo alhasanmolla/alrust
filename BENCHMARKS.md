@@ -684,8 +684,23 @@ against the faster of the PyTorch loop and that loop under `torch.compile`. The 
 speedup), a significant win, and then `HERO` (s >= 1.30), `ADOPT` (1.15 to 1.29), `CANDIDATE_LOW_MARGIN` (1.02 to 1.14) or
 `DELEGATE`. Only `HERO` rows may be quoted as headline numbers. The original rule (1.30x in all 60 rows) is reported beside it.
 
-**Status: `UNVERIFIED`.** The gate has not run on the reference machine yet. Until it passes,
-`router.SCAN_CAPABILITIES` is empty and every one of these layers runs its PyTorch loop, on every CPU.
+**Status: gate run on the reference machine, `VERIFIED (local)`, 2026-12-22.** All 7 layers passed gradcheck and the
+Rust-against-PyTorch check. 416 rows `HERO`, 3 `ADOPT`, 0 `CANDIDATE_LOW_MARGIN`, 1 `DELEGATE`.
+
+**Read with two limits:**
+
+- `torch.compile` was not available on the reference machine (`InvalidCxxCompiler: Compiler: cl is not found`, no MSVC).
+  The 168 dense rows with at most 128 steps were therefore compared with the PyTorch loop only, and the `torch.compile`
+  column is empty. The script's summary line said `compile baseline: yes` because it reported the setting, not the
+  result; it now reports what happened.
+- The one `DELEGATE` row (MinLSTM, packed `T=16, B=8, H=64`, inference) wins clearly on p50 (2.58x, lower bound 2.54) but
+  not significantly on p95: one of its 50 Rust runs took 1.13 ms against about 0.20 ms for the rest.
+
+**Routing** ([DECISIONS.md, "Batch B1, routing"](DECISIONS.md#batch-b1-routing)): Rust on AVX2 CPUs for `float32`, hidden
+size up to 256 and up to 64 sequences, for packed input and for dense input with at least 256 steps; MinLSTM keeps short,
+narrow, small-batch packed inference in PyTorch. Of the 420 gate rows that is 251 in Rust (250 `HERO`, 1 `ADOPT`) and
+169 in PyTorch (the 168 dense rows without a `torch.compile` comparison, and the `DELEGATE` row). Every other shape,
+`float64` and every other CPU run the PyTorch loop.
 
 ### Gate (reference machine)
 

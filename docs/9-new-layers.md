@@ -46,9 +46,10 @@ For each layer, one matrix product computes the gate inputs of all steps, in PyT
 gates, the time loop and the output together, forward and backward. Written in PyTorch, the same loop makes several
 calls for every step.
 
-Whether Rust or PyTorch runs is decided the same way as everywhere in alrust: Rust only where it passed a speed test. For
-these layers the test has not run on the reference computer yet, so for now they run their PyTorch version everywhere. The
-results are the same either way.
+Whether Rust or PyTorch runs is decided the same way as everywhere in alrust: Rust only where it passed a speed test.
+For these layers that means a processor where PyTorch uses AVX2, `float32`, a hidden size up to 256 and up to 64
+sequences, and either a `PackedSequence` or at least 256 steps. Everything else runs the PyTorch version. The results
+are the same either way, up to rounding. The speed test and the full rule are in BENCHMARKS.md and DECISIONS.md.
 
 ## Put alrust into a model you have
 

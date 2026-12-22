@@ -8,8 +8,9 @@ All notable changes to `alrust` are documented in this file.
 - Seven recurrent layers that PyTorch does not have, in `alrust.nn` and `alrust.cells`: `MinGRU`, `MinLSTM`, `QRNN`,
   `RGLRU`, `LRU`, `IndRNN` and `SRU`. They take dense, `batch_first`, unbatched and `PackedSequence` input, like
   `nn.LSTM`. Their time loops have fused Rust kernels (forward and backward, `float32` and `float64`) in
-  `alrust.scan`, but these run only once the B1 speed gate passes on the reference machine; until then every layer
-  uses its PyTorch loop. See BENCHMARKS.md, B1.
+  `alrust.scan`. They run where the B1 speed gate passed on the reference machine: AVX2, `float32`, hidden size up
+  to 256, up to 64 sequences, packed input or dense input with at least 256 steps. Elsewhere the layers use their
+  PyTorch loop. See BENCHMARKS.md, B1, and DECISIONS.md, "Batch B1, routing".
 - `alrust.scan.linear_scan` and `complex_columns`: the recurrences `h = a * h + b`, real and complex.
 - `alrust.optimize(model)`: swaps the `nn.LSTM`, `nn.GRU`, `nn.RNN`, `nn.GELU`, `nn.SiLU` and `nn.Mish` modules that
   alrust supports for its own, with the same weights. `replaced_layers(model)`, imported with `from alrust.optimize import replaced_layers`, lists them.
