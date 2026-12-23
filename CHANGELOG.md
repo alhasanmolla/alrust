@@ -35,6 +35,11 @@ All notable changes to `alrust` are documented in this file.
 
 ### Changed
 - An LSTM with `proj_size` no longer raises an error: it runs in PyTorch.
+- The B2 kernels (gated linear units, Sparsemax, RMSNorm with a weight) now run in Rust on AVX2 CPUs, in `float32`, at
+  the shapes where the B2 gate on the reference machine passed them (65 of 144 gate rows; DECISIONS.md, "Batch B2,
+  routing"); PyTorch everywhere else, and always for GeGLU with the tanh GELU and RMSNorm without a weight.
+- A call now counts as training for the routing when any of its tensors needs a gradient, not only the first (a
+  normalization layer on data that needs no gradient, with a weight that does).
 - The B2 backfill kernels now run in Rust on AVX2 CPUs, in `float32`, at the shapes where the gate on the reference
   machine passed them (152 of 612 gate rows; DECISIONS.md, "B2 backfill, routing"); PyTorch everywhere else.
 - Faster Rust kernels for the B2 backfill items (still not used until their gate passes): vectorized `float32` `tanh`,

@@ -147,7 +147,7 @@ def prelu(x: torch.Tensor, weight: torch.Tensor) -> torch.Tensor:
         and weight.device == x.device
         and type(weight) in (torch.Tensor, nn.Parameter)
     )
-    if not ok or route("prelu", x, 1, x.numel()) != "rust":
+    if not ok or route("prelu", x, 1, x.numel(), weight) != "rust":
         return F.prelu(x, weight)
     outer = int(x.shape[0]) if x.dim() >= 2 else 1
     inner = x.numel() // max(outer * channels, 1)

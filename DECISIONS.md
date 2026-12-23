@@ -445,3 +445,49 @@ script was checked against the gate file: no row that failed maps to an open poi
 - Training of the 9 losses above with a target that has no gradient: gate rows with that setting, same tiers.
 - Other shapes, thread counts, AVX-512, `float64`: not measured.
 - A kernel that changes after this gate must pass the gate again before its rows stay open.
+
+## Batch B2, routing
+
+Written on 2026-12-23 after the B2 gate ran on the reference machine (Ryzen 7 5800X, Windows 10, PyTorch 2.14.1, 8
+threads, AVX2; BENCHMARKS.md, "B2") and before the routing shipped. Same principle and same rule as "B2 backfill,
+routing": Rust may only take `HERO` or `ADOPT` rows.
+
+**Gate validity.** Full run: all 6 operations, 144 rows, `torch.compile` baseline compiled for 72 of 72 shapes, every
+gradcheck and parity check passed (largest relative difference 3.7e-7). Result: 57 `HERO`, 8 `ADOPT`, 5
+`CANDIDATE_LOW_MARGIN`, 74 `DELEGATE`, 0 `INCOMPLETE`. No gate row timed PyTorch on both sides: every row reaches the
+router with the gate's own rows and (output) width.
+
+**Rule** (`router.use_rust_b2`, table `python/alrust/_b2_routes.py`, written by `python/benchmarks/b2_routes.py` from
+`reports/b2_gate.json`). Rust if all of these hold, PyTorch otherwise:
+
+1. The CPU capability is AVX2 (`B2_CAPABILITIES = {"AVX2"}`). Other CPUs were not gated.
+2. `float32`. `float64` was not gated.
+3. The operation was gated: GLU, SwiGLU, GeGLU with exact GELU, ReGLU, Sparsemax, RMSNorm with a weight. GeGLU with the
+   tanh GELU (`geglu_tanh`) and RMSNorm without a weight (`rms_norm_plain`, a router kind of its own from this change)
+   are in no table, so they run PyTorch.
+4. The request falls in an open cell, exactly as in "B2 backfill, routing", rules 3 and 4: a measured point is open
+   only if its gate row is `HERO` or `ADOPT`, cells end halfway (log scale) between measured values, and nothing
+   outside the smallest and largest measured value is open.
+
+**Rows.** 65 of the 144 gate rows go to Rust (57 `HERO`, 8 `ADOPT`); no `CANDIDATE_LOW_MARGIN` or `DELEGATE` row does.
+By operation: Sparsemax 23 of 24, RMSNorm 19, GeGLU 12, SwiGLU 7, GLU 2, ReGLU 2. `test_b2.py::test_routing_follows_the_gate`
+checks the table, the cells and the CPU and dtype limits.
+
+**What this costs, said before it ships.** The open points of the gated linear units are scattered rather than one
+region (GLU inference opens 256 x 4096 but not 4096 x 4096; ReGLU inference opens 256 x 256 but its neighbour 256 x 1024
+ran at 0.61x), so they follow one run's noise as well as the kernels' speed, and a request near an open point is
+trusted on that point's row alone. The rule is kept as written because it was fixed before the measurement. It also
+closes rows that are probably faster: Sparsemax 1 x 1024 inference ran 7.4x at p50 but is `DELEGATE` on its p95 bound
+(0.81), and SwiGLU 4096 x 256 ran 1.64x at p50 but is `DELEGATE` on its p95 bound (0.93). Under the research log's
+rule these can open only with a new idea and new shapes, not by running the same rows again.
+
+**Training calls.** From this change the modules count a call as training when any of their tensors needs a gradient,
+not only the first: RMSNorm, LayerNorm, GroupNorm or BatchNorm straight on the data (the input needs no gradient, the
+weight does), PReLU, and the losses with a second input. Before, such a call used the inference row although its
+backward pass runs. This applies to the B2 backfill table too; regenerating `_b2x_routes.py` from its gate file after
+the change gave the same table, byte for byte.
+
+**How this can change, and only with a new measurement written down first.**
+
+- Other shapes, thread counts, AVX-512, `float64`, GeGLU with tanh, RMSNorm without a weight: not measured.
+- A kernel that changes after this gate must pass the gate again before its rows stay open.

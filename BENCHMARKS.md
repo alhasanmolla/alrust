@@ -1657,8 +1657,10 @@ This trial ran before the tiered gate existed: one median per row from 9 timing 
 timing: [DECISIONS.md, Batch B2](DECISIONS.md#batch-b2-activations-norms-and-losses-section-213). 144 rows against the
 faster of PyTorch eager and `torch.compile`, tiered as for B1; a row whose `torch.compile` failed is `INCOMPLETE`.
 
-**Status: `UNVERIFIED`.** The gate has not run on the reference machine. Until it has, `router.B2_CAPABILITIES` is
-empty and every B2 operation runs PyTorch.
+**Status: gate run on the reference machine, `VERIFIED (local)` 2026-12-23** (table below): 57 `HERO`, 8 `ADOPT`, 5
+`CANDIDATE_LOW_MARGIN`, 74 `DELEGATE`, 0 `INCOMPLETE`. Routing from these rows: [DECISIONS.md, Batch B2,
+routing](DECISIONS.md#batch-b2-routing). On AVX2 in `float32`, the 65 `HERO` and `ADOPT` points run Rust and
+everything else runs PyTorch.
 
 ### Gate (reference machine)
 

@@ -728,6 +728,36 @@ def test_the_dino_gate_rows_go_to_rust(monkeypatch: pytest.MonkeyPatch) -> None:
     assert asked == [True]
 
 
+def test_parameters_with_gradients_make_training_calls(monkeypatch: pytest.MonkeyPatch) -> None:
+    """A norm straight on the data, or a loss whose second input needs a gradient: the first
+    tensor needs none, but the backward pass runs, so the router is asked for training."""
+    asked: list[tuple[str, bool]] = []
+
+    def spy(kind: str, rows: int, width: int, dtype: torch.dtype, training: bool) -> bool:
+        asked.append((kind, training))
+        return False
+
+    monkeypatch.setattr(router, "use_rust_b2", spy)
+    x = torch.randn(4, 3, 8)
+    w = torch.ones(3, requires_grad=True)
+    b = torch.zeros(3, requires_grad=True)
+    N.group_norm(x, 3, w, b)
+    N.batch_norm(x, None, None, w, b, True)
+    N.layer_norm(torch.randn(4, 8), 8, torch.ones(8, requires_grad=True))
+    A.prelu(torch.randn(4, 3), torch.full((3,), 0.25, requires_grad=True))
+    L.cosine_embedding_loss(torch.randn(4, 8), torch.randn(4, 8, requires_grad=True), torch.ones(4))
+    with torch.no_grad():
+        N.layer_norm(torch.randn(4, 8), 8, torch.ones(8, requires_grad=True))
+    assert asked == [
+        ("group_norm", True),
+        ("batch_norm", True),
+        ("layer_norm", True),
+        ("prelu", True),
+        ("cosine_embedding", True),
+        ("layer_norm", False),
+    ]
+
+
 def test_nan_and_inf_follow_pytorch(rust: Any) -> None:
     x = torch.tensor(
         [[float("nan"), 1.0, -2.0], [float("inf"), 0.0, 1.0], [-1.0, -float("inf"), 3.0]]

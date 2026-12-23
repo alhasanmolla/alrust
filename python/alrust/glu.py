@@ -29,14 +29,20 @@ from ._device import resolve_device_mode
 GeluApprox = Literal["none", "tanh"]
 
 
-def route(kind: str, x: torch.Tensor, rows: int, width: int) -> str:
-    """``"rust"``, ``"copy_to_cpu"`` or ``"torch"`` for a B2 operation on ``x``."""
+def route(kind: str, x: torch.Tensor, rows: int, width: int, *others: torch.Tensor | None) -> str:
+    """``"rust"``, ``"copy_to_cpu"`` or ``"torch"`` for a B2 operation on ``x``.
+
+    ``others`` are the operation's other tensors (a weight, a second input): if any of them
+    needs a gradient, the call is a training call even when ``x`` needs none, as for a
+    normalization layer applied straight to the data."""
     mode = "rust" if x.is_cpu else resolve_device_mode((x,), kind)[0]
     if mode == "fallback" or x.dtype not in (torch.float32, torch.float64):
         return "torch"
     if type(x) not in (torch.Tensor, torch.nn.Parameter):
         return "torch"  # FakeTensor, functorch wrappers and other subclasses
-    training = torch.is_grad_enabled() and x.requires_grad
+    training = torch.is_grad_enabled() and any(
+        t.requires_grad for t in (x, *others) if t is not None
+    )
     if not router.use_rust_b2(kind, rows, width, x.dtype, training):
         return "torch"
     return mode

@@ -62,7 +62,10 @@ def rms_norm(
     width = math.prod(shape)
     rows = x.numel() // max(width, 1)
     tensors_ok = weight is None or (weight.dtype is x.dtype and weight.device == x.device)
-    mode = route("rms_norm", x, rows, width) if tensors_ok else "torch"
+    # The gate measured RMSNorm with a weight; without one it has a kind of its own, in no
+    # routing table (DECISIONS.md, "Batch B2", rule 1).
+    kind = "rms_norm" if weight is not None else "rms_norm_plain"
+    mode = route(kind, x, rows, width, weight) if tensors_ok else "torch"
     if weight is not None and type(weight) not in (torch.Tensor, torch.nn.Parameter):
         mode = "torch"
     if mode == "torch" or x.numel() == 0:

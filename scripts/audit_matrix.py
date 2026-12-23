@@ -638,11 +638,14 @@ B_GATED = "BENCHMARKS.md: packed and dense gates"
 B_B1 = "`bench_b1_scan.py`: tiered gate on the Ryzen, 416 `HERO` / 3 `ADOPT` / 1 `DELEGATE` (BENCHMARKS.md, B1)"
 B1_ACTION = "Rust for packed and dense >= 256 steps (AVX2, f32); shorter dense input awaits a `torch.compile` comparison"
 T_B2 = "`python/tests/test_b2.py`, `crates/alrust-core/tests/b2_tests.rs`"
-B_B2 = "`python/benchmarks/bench_b2.py`; gate not run on the reference machine"
-B2_ACTION = "B2 built; tiered gate pending on the Ryzen; runs PyTorch meanwhile"
+B_B2 = (
+    "`python/benchmarks/bench_b2.py`: tiered gate on the Ryzen, 57 `HERO` / 8 `ADOPT` / 5 "
+    "`CANDIDATE_LOW_MARGIN` / 74 `DELEGATE` (BENCHMARKS.md, B2)"
+)
+B2_ACTION = "B2: Rust only at the shapes DECISIONS.md, Batch B2, routing opens (AVX2, f32), PyTorch elsewhere"
 T_B2X = "`python/tests/test_b2_backfill.py`, `crates/alrust-core/tests/b2x_tests.rs`"
 B_B2X = (
-    "`probe_b2_backfill.py` (headroom, BENCHMARKS.md); `bench_b2x.py` gate not run on the "
+    "`probe_b2_backfill.py` (headroom, BENCHMARKS.md); `bench_b2x.py` gate run on the "
     "reference machine; `probe_b2x_gpu.py` not run on the RTX 3060"
 )
 B2X_ACTION = (

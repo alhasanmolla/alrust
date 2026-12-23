@@ -80,10 +80,13 @@ True
 
 ## When does Rust run?
 
-As everywhere in alrust: only where it passed a speed test against PyTorch, including `torch.compile`. For these
-operations the test has not yet run on the reference computer, so for now they run their PyTorch version everywhere.
-The results are the same either way, up to rounding.
+As everywhere in alrust: only where it passed a speed test against PyTorch, including `torch.compile`. The test ran on
+the reference computer (Ryzen 7 5800X, AVX2) on 2026-12-23. Rust now runs for `float32` on an AVX2 CPU, at the shapes
+where it was clearly faster (DECISIONS.md, "Batch B2, routing"): Sparsemax at nearly every size measured (2.8x to 17x),
+RMSNorm with a weight at most sizes (1.3x to 2.1x), and the gated units at some sizes only (GeGLU mostly at 1 to 16 rows
+and at 256 x 4096; SwiGLU at 16 to 256 rows; GLU and ReGLU at two sizes each). GeGLU with `approximate="tanh"` and
+RMSNorm without a weight were not in the test, so they run PyTorch, as does everything on other CPUs. The results are the
+same either way, up to rounding.
 
-The other activations, norms and losses of the research list (LayerNorm, GroupNorm, softmax, cross-entropy,
-Focal, Dice, InfoNCE and more) are not in alrust. PyTorch already has one fast kernel for most of them, and the others
-are a few PyTorch operations; DECISIONS.md and AUDIT_MATRIX.md give the reason for each.
+The other activations, norms and losses of the research list (LayerNorm, GroupNorm, softmax, cross-entropy, Focal,
+Dice, InfoNCE and more) are in chapter 11.

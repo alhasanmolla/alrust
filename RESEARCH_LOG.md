@@ -410,3 +410,31 @@ not at 16 million (bound by memory there) and not below 65536 values, where alru
 - PReLU, WeightNorm, SpectralNorm, Triplet, CosineEmbedding, NLL: 0.03x to 0.7x at the larger sizes. These kernels
   were not part of the optimization round.
 - Training of 9 losses was not measured with Rust (DECISIONS.md, "One gap in the gate").
+
+## R12. Batch B2: the gate on the reference machine
+
+Ryzen 7 5800X, Windows 10, PyTorch 2.14.1, 8 threads, AVX2, 2026-12-23, 13 minutes, `VERIFIED (reference machine)`.
+`torch.compile` ran for 72 of 72 shapes; every gradcheck and parity check passed. These kernels had no optimization
+round before the gate (the owner chose to run it as they were).
+
+**Result.** 57 `HERO`, 8 `ADOPT`, 5 `CANDIDATE_LOW_MARGIN`, 74 `DELEGATE` of 144 rows; under the routing rule
+(DECISIONS.md, "Batch B2, routing") all 65 passing rows go to Rust. Sparsemax passed 23 of 24 rows (PyTorch has no
+sparsemax, and the sort-based form in PyTorch is 3x to 26x slower at p50); RMSNorm with a weight 19 of 24 (PyTorch's CPU
+version is several operations); GeGLU 12, SwiGLU 7, GLU 2, ReGLU 2.
+
+**What did not pass, and why it most likely did not.**
+
+- GLU and ReGLU, nearly everywhere: PyTorch's `F.glu` and `relu` are already one cheap pass, so alrust's per-call cost
+  (routing, checks, allocation, the `autograd.Function`; about 0.1 ms in a training call) is not paid back. GeGLU and
+  SwiGLU pass more often because GELU and SiLU cost more per value.
+- Many large rows (4096 x 1024, 4096 x 4096) of the gated units: within 1.0x to 1.2x of `torch.compile`, which fuses the
+  same operation; both are bound by memory there.
+- Several rows were faster at p50 but failed on the p95 bound of a single run (Sparsemax 1 x 1024 inference at 7.4x p50,
+  RMSNorm 4096 x 1024 inference at 1.2x p50 with a slow tail). The rule keeps them closed; a new attempt needs a new idea
+  and new shapes, not the same rows again.
+- The open points of the gated units are scattered, not one region: neighbouring rows differ by more than the kernels
+  plausibly do, so part of the pattern is noise of one run (DECISIONS.md, "What this costs").
+
+**Found while routing.** The modules decided "training" from the first tensor only; RMSNorm (or LayerNorm, GroupNorm,
+BatchNorm) straight on the data then asked for the inference row although its backward pass runs. Fixed for B2 and the
+backfill; the backfill table did not change.

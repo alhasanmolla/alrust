@@ -104,7 +104,7 @@ def _point(
         or (c is not None and c.requires_grad and kind not in _GRAD_C)
     ):
         return None
-    if route(kind, a, 1, a.numel()) != "rust":
+    if route(kind, a, 1, a.numel(), b, c) != "rust":
         return None
     if torch.is_grad_enabled() and any(t.requires_grad for t in tensors):
         out: torch.Tensor = _PointFn.apply(a, b, c, kind, p0, p1, divisor)
@@ -426,7 +426,7 @@ def cosine_embedding_loss(
         and y.shape[0] == x1.shape[0]
         and x1.numel() > 0
         and x1.dtype == x2.dtype == y.dtype
-        and route("cosine_embedding", x1, x1.shape[0], x1.shape[1]) == "rust"
+        and route("cosine_embedding", x1, x1.shape[0], x1.shape[1], x2) == "rust"
         and x2.is_cpu
         and y.is_cpu
         and not y.requires_grad
@@ -484,7 +484,7 @@ def triplet_margin_loss(
         and anchor.dtype == positive.dtype == negative.dtype
         and positive.is_cpu
         and negative.is_cpu
-        and route("triplet", anchor, anchor.shape[0], anchor.shape[1]) == "rust"
+        and route("triplet", anchor, anchor.shape[0], anchor.shape[1], positive, negative) == "rust"
     )
     if not ok:
         return F.triplet_margin_loss(
@@ -704,7 +704,7 @@ def _ssl(
 ) -> torch.Tensor | None:
     if za.dtype != zb.dtype or za.device != zb.device or za.numel() == 0:
         return None
-    if route(kind, za, za.shape[0], za.shape[1]) != "rust":
+    if route(kind, za, za.shape[0], za.shape[1], zb) != "rust":
         return None
     a, b = _raw.plain(za), _raw.plain(zb)
     if torch.is_grad_enabled() and (za.requires_grad or zb.requires_grad):

@@ -29,7 +29,7 @@ from pathlib import Path
 
 import torch
 
-from . import _alrust_rs, _b2x_routes
+from . import _alrust_rs, _b2_routes, _b2x_routes
 
 GATE = 1.3
 
@@ -256,10 +256,20 @@ def use_rust_scan(
     )
 
 
-# Batch B2 (gated linear units, sparsemax, RMSNorm): CPU capabilities on which the kernels passed
-# their gate. Empty until the gate has run on the reference machine (DECISIONS.md, "Batch B2").
-B2_CAPABILITIES: frozenset[str] = frozenset()
-B2_KINDS = ("glu", "swiglu", "geglu", "geglu_tanh", "reglu", "sparsemax", "rms_norm")
+# Batch B2 (gated linear units, sparsemax, RMSNorm): the CPU on which its gate ran (Ryzen 7 5800X,
+# AVX2), and a shape table per operation from that gate (DECISIONS.md, "Batch B2, routing").
+# "geglu_tanh" and "rms_norm_plain" (no weight) were not gated, so they are in no table.
+B2_CAPABILITIES: frozenset[str] = frozenset({"AVX2"})
+B2_KINDS = (
+    "glu",
+    "swiglu",
+    "geglu",
+    "geglu_tanh",
+    "reglu",
+    "sparsemax",
+    "rms_norm",
+    "rms_norm_plain",
+)
 # B2 backfill (the rest of section 2.13): the CPU on which its gate ran (Ryzen 7 5800X, AVX2), and a
 # shape table per operation from that gate (DECISIONS.md, "B2 backfill, routing").
 B2X_CAPABILITIES: frozenset[str] = frozenset({"AVX2"})
@@ -316,16 +326,20 @@ B2X_KINDS = (
 
 
 def use_rust_b2(kind: str, rows: int, width: int, dtype: torch.dtype, training: bool) -> bool:
-    """True if a B2 operation should run in Rust: ``float32`` on CPUs in :data:`B2_CAPABILITIES`.
+    """True if a B2 operation should run in Rust: ``float32`` on a CPU in
+    :data:`B2_CAPABILITIES` (or :data:`B2X_CAPABILITIES`), at a shape its gate opened.
 
-    ``width`` is the output width (half the input width for the gated linear units). No CPU is
-    in the set until the gate has passed; then a shape rule is written down before it ships.
+    ``width`` is the output width (half the input width for the gated linear units).
     """
     if kind in B2_KINDS:
         if _calibrating:
             return True
-        del rows, width, training  # one rule for all shapes until the gate says otherwise
-        return dtype is torch.float32 and torch.backends.cpu.get_cpu_capability() in B2_CAPABILITIES
+        if (
+            dtype is not torch.float32
+            or torch.backends.cpu.get_cpu_capability() not in B2_CAPABILITIES
+        ):
+            return False
+        return b2_open(kind, rows, width, training)
     if kind not in B2X_KINDS:
         raise ValueError(f"unknown operation {kind!r}")
     if _calibrating:
@@ -352,7 +366,21 @@ def _measured_cell(value: int, measured: tuple[int, ...]) -> int | None:
 def b2x_open(kind: str, rows: int, width: int, training: bool) -> bool:
     """Whether the B2 backfill gate opened this operation, mode and shape to Rust (the router's
     own ``rows`` and ``width``, as the modules pass them)."""
-    entry = _b2x_routes.TABLE.get((kind, training))
+    return _open(_b2x_routes.TABLE, kind, rows, width, training)
+
+
+def b2_open(kind: str, rows: int, width: int, training: bool) -> bool:
+    """Whether the B2 gate opened this operation, mode and shape to Rust."""
+    return _open(_b2_routes.TABLE, kind, rows, width, training)
+
+
+_Entry = tuple[tuple[int, ...], tuple[int, ...], frozenset[tuple[int, int]]]
+
+
+def _open(
+    table: dict[tuple[str, bool], _Entry], kind: str, rows: int, width: int, training: bool
+) -> bool:
+    entry = table.get((kind, training))
     if entry is None:
         return False
     measured_rows, measured_widths, open_points = entry

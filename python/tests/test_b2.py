@@ -14,7 +14,7 @@ from hypothesis import given, settings
 from hypothesis import strategies as st
 
 import alrust
-from alrust import _raw, router
+from alrust import _b2_routes, _raw, router
 from alrust.glu import GLU, GeGLU, ReGLU, SwiGLU, gated, geglu, glu, reglu, swiglu
 from alrust.rms_norm import RMSNorm, rms_norm
 from alrust.sparsemax import Sparsemax, sparsemax, sparsemax_torch
@@ -208,26 +208,102 @@ def test_sparsemax_hypothesis(rows: int, width: int, scale: float, seed: int) ->
     np.testing.assert_allclose(y.numpy(), sparsemax_numpy(z.numpy()), atol=1e-9 * max(scale, 1))
 
 
-def test_default_rule_is_off_until_the_gate(monkeypatch: pytest.MonkeyPatch) -> None:
-    assert frozenset() == router.B2_CAPABILITIES
+def test_routing_follows_the_gate(monkeypatch: pytest.MonkeyPatch) -> None:
+    """DECISIONS.md, "Batch B2, routing": AVX2 and float32 only, the gate's HERO and ADOPT
+    points only, nothing outside the measured range, and nothing for what was not gated."""
+    assert frozenset({"AVX2"}) == router.B2_CAPABILITIES
     with pytest.raises(ValueError):
         router.use_rust_b2("no_such_op", 1, 1, torch.float32, False)
-    monkeypatch.setattr(router, "B2_CAPABILITIES", frozenset({"AVX2"}))
-    for cap, dtype, want in (
-        ("AVX2", torch.float32, True),
-        ("AVX2", torch.float64, False),
-        ("AVX512", torch.float32, False),
-    ):
+    monkeypatch.setattr(torch.backends.cpu, "get_cpu_capability", lambda: "AVX2")
+    table = _b2_routes.TABLE
+    kinds = {"glu", "swiglu", "geglu", "reglu", "sparsemax", "rms_norm"}
+    assert {k for k, _ in table} == kinds
+    opened = 0
+    for (kind, training), (rs, ws, open_points) in table.items():
+        assert len(rs) * len(ws) == 12
+        for r in rs:
+            for w in ws:
+                want = (r, w) in open_points
+                opened += want
+                assert router.use_rust_b2(kind, r, w, torch.float32, training) is want
+                assert not router.use_rust_b2(kind, r, w, torch.float64, training)
+        assert not router.use_rust_b2(kind, rs[-1] + 1, ws[-1], torch.float32, training)
+        assert not router.use_rust_b2(kind, rs[0], ws[-1] * 2, torch.float32, training)
+        assert not router.use_rust_b2(kind, rs[0], ws[0] - 1, torch.float32, training)
+    assert opened == 65  # 57 HERO and 8 ADOPT rows of the 144 on the reference machine
+    # examples from the gate: Sparsemax 64 x 1024 inference (25.9x) is open, its 1 x 1024
+    # inference row (DELEGATE on its p95 bound) is not; GLU 1 x 256 (0.59x) is not
+    assert router.use_rust_b2("sparsemax", 64, 1024, torch.float32, False)
+    assert not router.use_rust_b2("sparsemax", 1, 1024, torch.float32, False)
+    assert not router.use_rust_b2("glu", 1, 256, torch.float32, False)
+    # a cell runs halfway (log scale) to the next measured value: 64 x 1024 holds 64 x 362
+    assert router.use_rust_b2("sparsemax", 64, 362, torch.float32, False)
+    for kind in ("geglu_tanh", "rms_norm_plain"):  # not gated
+        assert all(
+            not router.use_rust_b2(kind, r, w, torch.float32, t)
+            for r in (1, 16, 256, 4096)
+            for w in (256, 1024, 4096)
+            for t in (False, True)
+        )
+    for cap in ("AVX512", "DEFAULT"):
         monkeypatch.setattr(torch.backends.cpu, "get_cpu_capability", lambda c=cap: c)
-        assert router.use_rust_b2("swiglu", 4, 4, dtype, False) is want
+        assert not any(
+            router.use_rust_b2(k, r, w, torch.float32, t)
+            for (k, t), (_, _, pts) in table.items()
+            for r, w in pts
+        )
 
 
-def test_shipped_rule_runs_pytorch(rust: Any) -> None:
+def _asked(monkeypatch: pytest.MonkeyPatch) -> list[tuple[str, int, int, bool]]:
+    """Records what the modules ask the router, and lets PyTorch run."""
+    asked: list[tuple[str, int, int, bool]] = []
+
+    def spy(kind: str, rows: int, width: int, dtype: torch.dtype, training: bool) -> bool:
+        asked.append((kind, rows, width, training))
+        return False
+
+    monkeypatch.setattr(router, "use_rust_b2", spy)
+    return asked
+
+
+def test_modules_ask_the_router_with_the_gate_shapes(monkeypatch: pytest.MonkeyPatch) -> None:
+    asked = _asked(monkeypatch)
+    with torch.no_grad():
+        swiglu(torch.randn(16, 2048))
+        sparsemax(torch.randn(64, 128))
+        rms_norm(torch.randn(3, 5, 256), 256, torch.ones(256))
+        rms_norm(torch.randn(4, 256), 256)
+        geglu(torch.randn(2, 512), approximate="tanh")
+    assert asked == [
+        ("swiglu", 16, 1024, False),
+        ("sparsemax", 64, 128, False),
+        ("rms_norm", 15, 256, False),
+        ("rms_norm_plain", 4, 256, False),
+        ("geglu_tanh", 2, 256, False),
+    ]
+
+
+def test_a_weight_with_a_gradient_makes_a_training_call(monkeypatch: pytest.MonkeyPatch) -> None:
+    """RMSNorm straight on the data: the input needs no gradient, the weight does, so the
+    backward pass runs and the training row of the table applies."""
+    asked = _asked(monkeypatch)
+    rms_norm(torch.randn(4, 256), 256, torch.ones(256, requires_grad=True))
+    with torch.no_grad():
+        rms_norm(torch.randn(4, 256), 256, torch.ones(256, requires_grad=True))
+    assert [a[3] for a in asked] == [True, False]
+
+
+def test_shipped_rule_runs_pytorch_outside_the_gate(
+    rust: Any, monkeypatch: pytest.MonkeyPatch
+) -> None:
     del rust  # counts only; the shipped rule decides
+    monkeypatch.setattr(torch.backends.cpu, "get_cpu_capability", lambda: "AVX2")
     before = _Calls.count
-    swiglu(torch.randn(4, 8))
+    swiglu(torch.randn(4, 8))  # width 4: below the measured widths
     sparsemax(torch.randn(4, 8))
     assert _Calls.count == before
+    sparsemax(torch.randn(64, 1024))  # an open point
+    assert _Calls.count == before + 1
 
 
 def test_raw_kernels_reject_bad_tensors() -> None:

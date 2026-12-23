@@ -97,8 +97,8 @@ delegate the rest with reasons; no pure-PyTorch loss functions; stop before B3.
 | RMSNorm, function and module (`F.rms_norm` and `nn.RMSNorm` signatures, same `state_dict`) | `python/alrust/rms_norm.py`, `crates/alrust-core/src/rms_norm.rs` | `VERIFIED (server)`: float64 reference, finite differences for input and weight, `F.rms_norm`, `nn.RMSNorm`, gradcheck | `UNVERIFIED` |
 | Headroom probe and gate script | `probe_b2_headroom.py`, `bench_b2.py`, `_tiered.py` | Smoke tests and two server trials | — |
 
-Routing: `router.B2_CAPABILITIES` is empty; every B2 operation runs PyTorch until the gate has run on the reference machine
-and a routing rule is written in DECISIONS.md.
+Routing at the end of the batch: `router.B2_CAPABILITIES` was empty; every B2 operation ran PyTorch until the gate had run
+on the reference machine and a routing rule was written in DECISIONS.md (done 2026-12-23: "B2 gate and routing" below).
 
 Checks at the end of the batch, `VERIFIED (server)`: see the delivery message (Rust and Python test counts, clippy with
 `undocumented_unsafe_blocks`, ruff, mypy for Linux and Windows, documentation examples, `mkdocs --strict`, licence
@@ -296,3 +296,44 @@ routing is off there except in the routing test).
 - Gate rows for ordinary training of the 9 losses above.
 - The GPU probe on the RTX 3060 (`probe_b2x_gpu.py`).
 - B1 backfill (section 2.4).
+
+## B2 gate and routing (2026-12-23)
+
+The B2 gate ran on the reference machine (DECISIONS.md, "Batch B2, routing"; BENCHMARKS.md, "B2"): 144 rows, 57 `HERO`,
+8 `ADOPT`, 5 `CANDIDATE_LOW_MARGIN`, 74 `DELEGATE`, 0 `INCOMPLETE`. Same counting rule as for the backfill: an item is
+`VERIFIED-PASS` if the routing sends at least one of its gate rows to Rust.
+
+### Counts (rule 4)
+
+| Section | Total required (N) | VERIFIED-PASS (X) | VERIFIED-DELEGATE (Y) | PENDING-TARGET | MISSING/STUB (Z) |
+| :--- | :--- | :--- | :--- | :--- | :--- |
+| 2.13 (B2 and backfill) | 61 | 43 (GELU, SiLU, Mish from phase 1; 34 backfill items; 6 B2 items) | 18 | 0 | 0 |
+
+X + Y = 61 and Z = 0: by rule 4, section 2.13 is complete.
+
+- New `VERIFIED-PASS` (6), with the gate rows that go to Rust: Sparsemax 23 of 24, RMSNorm 19, GeGLU 12, SwiGLU 7,
+  GLU 2, ReGLU 2. The last two pass on two rows each: in practice they run PyTorch almost everywhere, and the item list
+  should not be read as "alrust's GLU is faster".
+- Not gated, so PyTorch always: GeGLU with the tanh GELU, RMSNorm without a weight. They are parts of the GeGLU and
+  RMSNorm items, not items of their own.
+
+### Mistakes found
+
+- The modules decided "training" from the first tensor only, so RMSNorm, LayerNorm, GroupNorm or BatchNorm on data that
+  needs no gradient, with a weight that does, used the inference row. Fixed; the backfill table regenerated after the
+  fix is the same, byte for byte.
+- Chapter 10 of the guide still said that LayerNorm, softmax, cross-entropy and the other 2.13 items were not in alrust;
+  they have been since the backfill. Fixed.
+
+### Checked
+
+On the server: all Python tests (747 passed, 18 skipped, the same with an AVX2 CPU simulated), including the new routing
+tests; ruff, mypy (Linux and Windows), licence headers, the documentation examples, `mkdocs --strict`,
+`audit_matrix.py --check`; the routing script run against the gate's JSON file (65 rows to Rust, none that failed). Not
+yet run on the reference machine: the test suite with this routing on.
+
+### Open
+
+- Gate rows for ordinary training of the 9 backfill losses (target without a gradient).
+- The GPU probe on the RTX 3060 (`probe_b2x_gpu.py`).
+- B1 backfill (section 2.4), then B3: each waits for the owner's approval.

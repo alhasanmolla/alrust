@@ -78,7 +78,7 @@ def layer_norm(
         and x.numel() > 0
         and all(p is None or (p.dtype == x.dtype and p.device == x.device) for p in (weight, bias))
     )
-    if ok and route("layer_norm", x, x.numel() // width, width) == "rust":
+    if ok and route("layer_norm", x, x.numel() // width, width, weight, bias) == "rust":
         flat = x.reshape(-1, width)
         w = None if weight is None else weight.reshape(width)
         b = None if bias is None else bias.reshape(width)
@@ -175,7 +175,14 @@ def group_norm(
     if (
         not ok
         or shape is None
-        or route("group_norm", x, shape[0] * num_groups, x.numel() // (shape[0] * num_groups))
+        or route(
+            "group_norm",
+            x,
+            shape[0] * num_groups,
+            x.numel() // (shape[0] * num_groups),
+            weight,
+            bias,
+        )
         != "rust"
     ):
         return F.group_norm(x, num_groups, weight, bias, eps)
@@ -274,7 +281,11 @@ def batch_norm(
         and (training or (running_mean is not None and running_var is not None))
         and (not training or shape[0] * shape[2] > 1)
     )
-    if not ok or shape is None or route("batch_norm", x, shape[1], x.numel() // shape[1]) != "rust":
+    if (
+        not ok
+        or shape is None
+        or route("batch_norm", x, shape[1], x.numel() // shape[1], weight, bias) != "rust"
+    ):
         return F.batch_norm(x, running_mean, running_var, weight, bias, training, momentum, eps)
     x3 = x.reshape(shape)
     w = None if weight is None else weight.reshape(-1)
@@ -432,7 +443,7 @@ def weight_norm_weight(v: torch.Tensor, g: torch.Tensor, dim: int = 0) -> torch.
         and v.numel() > 0
         and g.numel() == v.shape[0]
         and _same(v, g)
-        and route("weight_norm", v, v.shape[0], v.numel() // v.shape[0]) == "rust"
+        and route("weight_norm", v, v.shape[0], v.numel() // v.shape[0], g) == "rust"
     )
     if not ok:
         return torch._weight_norm(v, g, dim)
